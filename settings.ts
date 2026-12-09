@@ -1,0 +1,40 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import { definePluginSettings } from "@api/Settings";
+import { OptionType } from "@utils/types";
+
+export const settings = definePluginSettings({
+    volume: {
+        type: OptionType.SLIDER,
+        description: "How loud other people hear the sounds, in percent",
+        markers: [0, 25, 50, 75, 100, 125, 150, 175, 200],
+        default: 100,
+        stickToMarkers: false,
+    },
+    hearSounds: {
+        type: OptionType.BOOLEAN,
+        description: "Play the sound to yourself too (turn off for a more discreet setup)",
+        default: true,
+    },
+    playWhileMuted: {
+        type: OptionType.BOOLEAN,
+        description: "Send sounds while you are muted; your real microphone stays silent",
+        default: true,
+    },
+    unlockAllSounds: {
+        type: OptionType.BOOLEAN,
+        description: "Show sounds from all your servers in every channel, which normally needs Nitro",
+        default: true,
+        restartNeeded: true,
+    },
+    forceWebRTC: {
+        type: OptionType.BOOLEAN,
+        description: "Required on Discord Desktop: run voice on the WebRTC engine so the sound can be mixed into the microphone. Restart after changing",
+        default: true,
+        restartNeeded: true,
+    },
+});
