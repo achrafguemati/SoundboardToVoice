@@ -304,10 +304,16 @@ export function installDesktopSourceAcquire({
         const generation = (generations.get(context) ?? 0) + 1;
         generations.set(context, generation);
 
+        const wasStreaming = active.get(context) != null;
+        active.set(context, null);
+
         const description = source?.desktopDescription;
         const requestedId = description?.id;
         if (stopped || source == null || !enabled() || description == null || typeof requestedId !== "string") {
-            active.set(context, null);
+            // Removing the video track starts a renegotiation at the exact moment Discord
+            // tears the stream connection down. The pending offer races the teardown and
+            // crashes the media thread, so the track stays until the connection is destroyed.
+            if (source == null && wasStreaming && enabled()) return;
             return original.call(this, source, context);
         }
 

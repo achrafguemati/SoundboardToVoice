@@ -326,10 +326,27 @@ test("a stop during acquisition discards the stale capture", async () => {
     engine.setGoLiveSource(null, "stream");
     await new Promise(resolve => setTimeout(resolve, 120));
 
-    assert.equal(calls.original.length, 1);
-    assert.equal(calls.original[0].source, null);
+    // The stop is not forwarded: it would renegotiate right before the connection closes.
+    assert.equal(calls.original.length, 0);
     assert.ok(tracks.every(track => track.stopped));
     restore();
+});
+
+test("stopping a live stream keeps the video attached until the connection closes", async () => {
+    const { engine, calls, input, tracks, restore } = engineSetup();
+
+    engine.setGoLiveSource(source, "stream");
+    await tick();
+    assert.equal(input.applied, 1);
+
+    engine.setGoLiveSource(null, "stream");
+
+    assert.equal(calls.original.length, 1);
+    assert.equal(input.applied, 1);
+    assert.ok(tracks.every(track => !track.stopped));
+
+    restore();
+    assert.ok(tracks.every(track => track.stopped));
 });
 
 test("turning the setting off keeps Discord's empty pool behaviour", async () => {
