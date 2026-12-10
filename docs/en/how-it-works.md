@@ -1,6 +1,6 @@
-# How SoundboardToVoice works
+﻿# How SoundboardToVoice works
 
-**English** | [Русский](../ru/how-it-works.md)
+**English** | [Ð ÑƒÑÑÐºÐ¸Ð¹](../ru/how-it-works.md)
 
 This document explains the design for people who want to maintain or change the plugin. For installation and usage see the [README](../../README.md).
 
@@ -95,6 +95,10 @@ Two consequences are worth knowing:
 - The audio track is the whole system mix (the native engine can isolate one process), so other sounds in the call can be picked up too.
 
 The wrapper patches `navigator.mediaDevices` at runtime instead of a webpack module, so `tools/check-patches.mjs` does not cover it. `tests/stream.test.mjs` covers the constraint mapping and the enabled/disabled paths with fake media devices.
+
+Capturing is only half of it. The WebRTC engine does not capture on go-live: `setGoLiveSource` looks the source up in `desktopInputPool` and returns silently when nothing prepared it, which starts the stream with no video track at all (a black stream with no error). Discord normally fills that pool from the preview or picker, and the plugin's fallback is only reached from inside `desktopInputPool.acquire`, so nothing ever called it. `installDesktopSourceAcquire` wraps the engine and, before go-live, calls `acquire(description, soundshareId)` itself, waits for the stream connection, and replays the call with the id the capture reports (the pool is keyed by that reported id, not by the requested `screen:0:0`). `installMediaEnginePatch` wraps the store's `getMediaEngine` first, because the engine that exists at `start()` is not necessarily the one Discord streams with: every engine handed out later is wrapped too, and the accessor is restored in `stop()`.
+
+Two pool quirks matter: `get()` is one-shot (it removes the entry), so the existence check puts the entry back with `release()`, and `release()` is what returns an entry to the pool rather than freeing it. A capture that never reaches a connection is stopped and dropped instead of being left running.
 
 ## When a Discord update breaks a patch
 

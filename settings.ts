@@ -39,7 +39,9 @@ export const settings = definePluginSettings({
     },
     fixStreamAudio: {
         type: OptionType.BOOLEAN,
-        description: "On Discord Desktop, restore screen sharing under Force WebRTC. Shares your main screen with system audio; Discord's window picker cannot be used on that engine",
+        // Was "fixStreamAudio": the setting predates the video half of the fix, but renaming it
+        // would drop the user's choice, so the key stays.
+        description: "On Discord Desktop, restore screen sharing under Force WebRTC: video and system audio. Shares your main screen; Discord's window picker cannot be used on that engine",
         default: true,
     },
 });

@@ -7,14 +7,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DEFAULT_SCREEN_ID, desktopCaptureConstraints, installDisplayCaptureFallback } from "../stream.ts";
+import { DEFAULT_SCREEN_ID, desktopCaptureConstraints, installDesktopSourceAcquire, installDisplayCaptureFallback } from "../stream.ts";
 
 class FakeTrack {
     kind;
+    stopped = false;
 
     constructor(kind) {
         this.kind = kind;
     }
+
+    stop() { this.stopped = true; }
 }
 
 class FakeStream {
@@ -31,6 +34,7 @@ class FakeStream {
 }
 
 const notSupported = () => new DOMException("Not supported", "NotSupportedError");
+const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 
 function setup({ enabled = true, output = () => new FakeStream([new FakeTrack("video"), new FakeTrack("audio")]) } = {}) {
     const calls = { display: [], user: [] };
@@ -130,6 +134,208 @@ test("restoring puts the original method back", async () => {
 test("a missing getDisplayMedia is left alone", () => {
     const media = { getUserMedia: async () => new FakeStream([]) };
     const restore = installDisplayCaptureFallback({ media, enabled: () => true });
+    assert.equal(typeof restore, "function");
+    restore();
+});
+
+function engineSetup({ enabled = true, present = false, connected = true, acquireError = null } = {}) {
+    const calls = { acquire: [], original: [], release: [] };
+    const tracks = [new FakeTrack("video"), new FakeTrack("audio")];
+    const entry = { id: "Screen", stream: new FakeStream(tracks) };
+    const pool = {
+        entries: new Map(),
+        get(id) {
+            const found = this.entries.get(id);
+            this.entries.delete(id);
+            return found;
+        },
+        release(input) { calls.release.push(input); this.entries.set(input.id, input); },
+        async acquire(description, withAudio) {
+            calls.acquire.push({ description, withAudio });
+            if (acquireError != null) throw acquireError;
+            this.entries.set(entry.id, entry);
+            return entry;
+        },
+    };
+    if (present) pool.entries.set("screen:0:0", { id: "screen:0:0" });
+    const engine = {
+        desktopInputPool: pool,
+        findConnection: () => (connected ? { id: 1 } : undefined),
+        setGoLiveSource(source, context) { calls.original.push({ source, context }); },
+    };
+    const warnings = [];
+    const restore = installDesktopSourceAcquire({
+        engine,
+        enabled: () => enabled,
+        logger: { warn: message => warnings.push(message) },
+        waitForConnectionMs: 20,
+    });
+    return { engine, pool, calls, warnings, tracks, entry, restore };
+}
+
+const source = { desktopDescription: { id: "screen:0:0", soundshareId: 12345 }, quality: { frameRate: 30 } };
+
+test("a source already in the pool goes straight to the engine", () => {
+    const { engine, pool, calls, restore } = engineSetup({ present: true });
+
+    engine.setGoLiveSource(source, "stream");
+
+    assert.equal(calls.original.length, 1);
+    assert.equal(calls.acquire.length, 0);
+    assert.equal(calls.original[0].source, source);
+    // The existence check must not consume the entry.
+    assert.ok(pool.entries.has("screen:0:0"));
+    restore();
+});
+
+test("a missing source is acquired before the stream starts", async () => {
+    const { engine, calls, restore } = engineSetup();
+
+    engine.setGoLiveSource(source, "stream");
+    await tick();
+
+    assert.equal(calls.acquire.length, 1);
+    assert.equal(calls.acquire[0].withAudio, true);
+    assert.equal(calls.acquire[0].description, source.desktopDescription);
+    assert.equal(calls.original.length, 1);
+    assert.equal(calls.original[0].source.desktopDescription.id, "Screen");
+    assert.equal(calls.original[0].context, "stream");
+    restore();
+});
+
+test("sound off does not capture system audio", async () => {
+    const { engine, calls, restore } = engineSetup();
+
+    engine.setGoLiveSource({ desktopDescription: { id: "screen:0:0" } }, "stream");
+    await tick();
+
+    assert.equal(calls.acquire[0].withAudio, false);
+    restore();
+});
+
+test("turning the setting off keeps Discord's empty pool behaviour", async () => {
+    const { engine, calls, restore } = engineSetup({ enabled: false });
+
+    engine.setGoLiveSource(source, "stream");
+    await tick();
+
+    assert.equal(calls.acquire.length, 0);
+    assert.equal(calls.original.length, 1);
+    restore();
+});
+
+test("a capture that never reaches the engine is stopped", async () => {
+    const { engine, calls, tracks, restore } = engineSetup({ connected: false });
+
+    engine.setGoLiveSource(source, "stream");
+    await new Promise(resolve => setTimeout(resolve, 250));
+
+    assert.equal(calls.original.length, 0);
+    assert.ok(tracks.every(track => track.stopped));
+    restore();
+});
+
+test("a failed capture is logged and the stream keeps Discord's behaviour", async () => {
+    const { engine, calls, warnings, restore } = engineSetup({ acquireError: new Error("no capture") });
+
+    engine.setGoLiveSource(source, "stream");
+    await tick();
+
+    assert.equal(calls.original.length, 0);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /screen capture/);
+    restore();
+});
+
+test("a source without a desktop description is left alone", () => {
+    const { engine, calls, restore } = engineSetup();
+
+    engine.setGoLiveSource({}, "stream");
+
+    assert.equal(calls.acquire.length, 0);
+    assert.equal(calls.original.length, 1);
+    restore();
+});
+
+test("uninstalling restores the original method", () => {
+    const { engine, calls, restore } = engineSetup();
+    const wrapper = engine.setGoLiveSource;
+
+    restore();
+
+    assert.notEqual(engine.setGoLiveSource, wrapper);
+    restore();
+});
+
+test("an engine without a pool is left alone", () => {
+    const restore = installDesktopSourceAcquire({ engine: { setGoLiveSource() { } }, enabled: () => true });
+    assert.equal(typeof restore, "function");
+    restore();
+});
+import { installMediaEnginePatch } from "../stream.ts";
+
+function fakeEngine() {
+    const calls = { acquire: [], original: 0 };
+    const entry = { id: "Screen", stream: new FakeStream([new FakeTrack("video")]) };
+    const engine = {
+        desktopInputPool: {
+            entries: new Map(),
+            get(id) { const found = this.entries.get(id); this.entries.delete(id); return found; },
+            release(input) { this.entries.set(input.id, input); },
+            async acquire(description, withAudio) {
+                calls.acquire.push({ description, withAudio });
+                this.entries.set(entry.id, entry);
+                return entry;
+            },
+        },
+        findConnection: () => ({}),
+        setGoLiveSource() { calls.original++; },
+    };
+    return { engine, calls };
+}
+
+test("patches the engine the store already has", async () => {
+    const { engine, calls } = fakeEngine();
+    const store = { engine, getMediaEngine() { return this.engine; } };
+
+    const restore = installMediaEnginePatch({ store, enabled: () => true, waitForConnectionMs: 20 });
+    store.getMediaEngine().setGoLiveSource({ desktopDescription: { id: "screen:0:0" } }, "stream");
+    await tick();
+
+    assert.equal(calls.acquire.length, 1);
+    assert.equal(calls.original, 1);
+    restore();
+});
+
+test("patches engines the store creates later", async () => {
+    const store = { engine: fakeEngine().engine, getMediaEngine() { return this.engine; } };
+    const restore = installMediaEnginePatch({ store, enabled: () => true, waitForConnectionMs: 20 });
+
+    const replacement = fakeEngine();
+    store.engine = replacement.engine;
+    store.getMediaEngine().setGoLiveSource({ desktopDescription: { id: "screen:1:0" } }, "stream");
+    await tick();
+
+    assert.equal(replacement.calls.acquire.length, 1);
+    restore();
+});
+
+test("uninstalling restores the accessor and every engine method", () => {
+    const store = { engine: fakeEngine().engine, getMediaEngine() { return this.engine; } };
+    const originalAccessor = store.getMediaEngine;
+    const originalMethod = store.engine.setGoLiveSource;
+
+    const restore = installMediaEnginePatch({ store, enabled: () => true });
+    assert.notEqual(store.getMediaEngine, originalAccessor);
+    assert.notEqual(store.engine.setGoLiveSource, originalMethod);
+
+    restore();
+    assert.equal(store.getMediaEngine, originalAccessor);
+    assert.equal(store.engine.setGoLiveSource, originalMethod);
+});
+
+test("a store without getMediaEngine is left alone", () => {
+    const restore = installMediaEnginePatch({ store: {}, enabled: () => true });
     assert.equal(typeof restore, "function");
     restore();
 });

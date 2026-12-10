@@ -8,13 +8,14 @@ import { showNotification } from "@api/Notifications";
 import { isPluginEnabled } from "@api/PluginManager";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
+import { findByProps } from "@webpack";
 import { FluxDispatcher, showToast } from "@webpack/common";
 
 import { AudioInputLike, createMixer } from "./mixer";
 import { audioPatches, enginePatches, nitroPatches, soundboardPatches, uiPatches } from "./patches";
 import { settings } from "./settings";
 import { createSoundCache, toGain } from "./sounds";
-import { installDisplayCaptureFallback } from "./stream";
+import { installDisplayCaptureFallback, installMediaEnginePatch, MediaEngineStoreLike } from "./stream";
 
 interface SoundboardSound {
     soundId: string;
@@ -23,6 +24,14 @@ interface SoundboardSound {
 }
 
 const logger = new Logger("SoundboardToVoice");
+
+function getMediaEngineStore(): MediaEngineStoreLike | undefined {
+    try {
+        return findByProps("getMediaEngine") as MediaEngineStoreLike | undefined;
+    } catch {
+        return undefined;
+    }
+}
 
 const mixer = createMixer({
     playWhileMuted: () => settings.store.playWhileMuted,
@@ -40,6 +49,7 @@ const sounds = createSoundCache({
 const decodedSounds = new Map<string, AudioBuffer>();
 let decodedContext: AudioContext | undefined;
 let removeDisplayCaptureFallback: (() => void) | undefined;
+let removeDesktopSourceAcquire: (() => void) | undefined;
 const MAX_DECODED_SOUNDS = 16;
 
 async function decodeSound(context: AudioContext, soundId: string): Promise<AudioBuffer> {
@@ -148,9 +158,16 @@ export default definePlugin({
 
         // Discord's WebRTC engine asks for desktop audio through getDisplayMedia, which Electron
         // cannot provide; without this the stream dies with error 1001 (stream-soundshare-failed).
+        // It also expects the screen source to be acquired before go-live; without that the
+        // stream starts black with no video track and no error at all.
         if (IS_DISCORD_DESKTOP) {
             removeDisplayCaptureFallback = installDisplayCaptureFallback({
                 media: navigator.mediaDevices,
+                enabled: () => settings.store.fixStreamAudio,
+                logger,
+            });
+            removeDesktopSourceAcquire = installMediaEnginePatch({
+                store: getMediaEngineStore(),
                 enabled: () => settings.store.fixStreamAudio,
                 logger,
             });
@@ -158,6 +175,8 @@ export default definePlugin({
     },
 
     stop() {
+        removeDesktopSourceAcquire?.();
+        removeDesktopSourceAcquire = undefined;
         removeDisplayCaptureFallback?.();
         removeDisplayCaptureFallback = undefined;
         mixer.stopAll();

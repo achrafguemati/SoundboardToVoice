@@ -1,4 +1,4 @@
-# SoundboardToVoice
+﻿# SoundboardToVoice
 
 A Vencord userplugin that plays Discord soundboard sounds **through your microphone**, so everyone in the call hears them.
 
@@ -16,9 +16,9 @@ Click the button to download `install.bat`. You do not need to download a ZIP or
 ## How to run (Windows)
 
 1. Click **Download install.bat** above.
-2. Double-click the downloaded file. If Windows SmartScreen appears, choose **More info → Run anyway**.
+2. Double-click the downloaded file. If Windows SmartScreen appears, choose **More info â†’ Run anyway**.
 3. Confirm when it asks to close Discord. It downloads the plugin and Vencord if needed, builds, injects, and restarts Discord.
-4. Enable **SoundboardToVoice** in **Settings → Vencord → Plugins**, keep **Force WebRTC** on, and restart Discord if the plugin asks.
+4. Enable **SoundboardToVoice** in **Settings â†’ Vencord â†’ Plugins**, keep **Force WebRTC** on, and restart Discord if the plugin asks.
 
 Requirements: Windows, Git, Node.js 18+, Discord Desktop or Vesktop. pnpm is enabled automatically through corepack.
 
@@ -31,8 +31,8 @@ Advanced: add `-NoInject` to skip injection, or `-VencordDir <path>` to use an e
 - Added a decoded-audio cache, so replaying a sound starts instantly instead of decoding it again.
 - The soundboard picker no longer shows padlocks or the "join sounds with Nitro" banner for sounds the plugin unlocks.
 - Cleaner errors, safer audio-source cleanup, and conflict detection for `SoundboardPermissionsBypass` / `SoundboardUnlocker`.
-- Screen sharing works again under **Force WebRTC**: Electron never hands Discord a display stream, so streams used to fail with error **1001**. The plugin now captures the desktop itself, sharing the main screen with system audio.
-- All patches validated against the live Discord bundle, with 49 passing unit tests.
+- Screen sharing works again under **Force WebRTC**: Electron never hands Discord a display stream, so streams used to fail with error **1001**. The WebRTC engine also starts a stream with an empty capture pool, which is the black-video case with no error at all. The plugin now captures the desktop itself and feeds it to the engine before go-live, sharing the main screen with system audio.
+- All patches validated against the live Discord bundle, with 62 passing unit tests.
 
 ## How it works, in short
 
@@ -79,7 +79,7 @@ pnpm install
 pnpm build
 ```
 
-Close Discord completely, inject if needed (`pnpm inject`), start Discord, then enable **SoundboardToVoice** in **Settings → Vencord → Plugins**.
+Close Discord completely, inject if needed (`pnpm inject`), start Discord, then enable **SoundboardToVoice** in **Settings â†’ Vencord â†’ Plugins**.
 
 On Discord Desktop, keep **Force WebRTC** enabled and restart Discord when the plugin asks. Then join a voice channel and click any sound.
 
@@ -89,12 +89,12 @@ If you use the [vencord-plugin-pack](https://github.com/achrafguemati/vencord-pl
 
 | Setting | Default | What it does |
 |---|---|---|
-| Volume | 100% | How loud other people hear the sounds (0–200%). |
+| Volume | 100% | How loud other people hear the sounds (0â€“200%). |
 | Hear sounds | on | Also plays the sound locally. Turn off for a more discreet setup. |
 | Send while muted | on | Sends sounds while you are self-muted; your real microphone stays silent. |
 | Unlock all sounds | on | Shows sounds from every server in every channel, and hides the Nitro locks and upsell banner in the picker. Needs a restart. |
 | Force WebRTC | on | Discord Desktop only. Required so the plugin can mix into the microphone. Needs a restart. |
-| Fix screen sharing | on | Restores screen sharing under Force WebRTC. Shares your main screen with system audio; the window picker is not available on that engine. |
+| Fix screen sharing | on | Restores screen sharing under Force WebRTC, including the capture Discord forgets to prepare. Shares your main screen with system audio; the window picker is not available on that engine. |
 
 ## Troubleshooting
 
@@ -116,9 +116,9 @@ node tools/check-patches.mjs
 
 The checker downloads the current web bundle, applies every patch, and reports which one broke.
 
-**Screen share is black or Discord shows error 1001 (stream-soundshare-failed)**
+**Screen share is black, silent, or Discord shows error 1001 (stream-soundshare-failed)**
 
-Discord's WebRTC engine asks Electron for a display stream, and Electron refuses. Keep **Fix screen sharing** on and restart Discord: the plugin captures your main screen with system audio instead. Sharing one window or one application is not possible on that engine. If you need Discord's normal picker, turn **Force WebRTC** off, at the cost of the soundboard.
+Discord's WebRTC engine asks Electron for a display stream, and Electron refuses; it also expects the capture to be prepared before go-live and otherwise starts the stream with no video track. Keep **Fix screen sharing** on and restart Discord: the plugin captures your main screen with system audio and hands it to the engine. Sharing one window or one application is not possible on that engine. If you need Discord's normal picker, turn **Force WebRTC** off, at the cost of the soundboard.
 
 **Noise suppression, Krisp, clips, or screen-share audio changed**
 
