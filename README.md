@@ -31,8 +31,8 @@ Advanced: add `-NoInject` to skip injection, or `-VencordDir <path>` to use an e
 - Added a decoded-audio cache, so replaying a sound starts instantly instead of decoding it again.
 - The soundboard picker no longer shows padlocks or the "join sounds with Nitro" banner for sounds the plugin unlocks.
 - Cleaner errors, safer audio-source cleanup, and conflict detection for `SoundboardPermissionsBypass` / `SoundboardUnlocker`.
-- Screen sharing works again under **Force WebRTC**: Electron never hands Discord a display stream, so streams used to fail with error **1001**. The WebRTC engine also starts a stream with an empty capture pool, which is the black-video case with no error at all. The plugin now captures the desktop itself and feeds it to the engine before go-live, sharing the main screen with system audio.
-- All patches validated against the live Discord bundle, with 62 passing unit tests.
+- Screen sharing works again under **Force WebRTC**: Electron never hands Discord a display stream, so streams used to fail with error **1001**. The WebRTC engine also starts a stream with an empty capture pool, which is the black-video case with no error at all. The plugin now captures the desktop itself and feeds it to the engine before go-live, sharing the main screen with system audio. One capture is shared by every request Discord makes (preview, go-live, quality change), so changing or stopping a stream no longer opens a second capture and crashes the client.
+- All patches validated against the live Discord bundle, with 66 passing unit tests.
 
 ## How it works, in short
 

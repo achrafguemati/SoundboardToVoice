@@ -12,12 +12,21 @@ import { DEFAULT_SCREEN_ID, desktopCaptureConstraints, installDesktopSourceAcqui
 class FakeTrack {
     kind;
     stopped = false;
+    readyState = "live";
+    listeners = new Set();
 
     constructor(kind) {
         this.kind = kind;
     }
 
-    stop() { this.stopped = true; }
+    clone() { return new FakeTrack(this.kind); }
+    stop() {
+        this.stopped = true;
+        this.readyState = "ended";
+        for (const listener of [...this.listeners]) listener();
+    }
+    addEventListener(type, listener) { if (type === "ended") this.listeners.add(listener); }
+    removeEventListener(type, listener) { this.listeners.delete(listener); }
 }
 
 class FakeStream {
@@ -38,6 +47,7 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 
 function setup({ enabled = true, output = () => new FakeStream([new FakeTrack("video"), new FakeTrack("audio")]) } = {}) {
     const calls = { display: [], user: [] };
+    const created = [];
     const media = {
         getDisplayMedia: async constraints => {
             calls.display.push(constraints);
@@ -45,12 +55,14 @@ function setup({ enabled = true, output = () => new FakeStream([new FakeTrack("v
         },
         getUserMedia: async constraints => {
             calls.user.push(constraints);
-            return output();
+            const stream = output();
+            created.push(stream);
+            return stream;
         },
     };
     const warnings = [];
     const restore = installDisplayCaptureFallback({ media, enabled: () => enabled, logger: { warn: message => warnings.push(message) } });
-    return { media, calls, warnings, restore };
+    return { media, calls, created, warnings, restore };
 }
 
 test("builds a desktop capture request from Discord's constraints", () => {
@@ -87,6 +99,58 @@ test("a rejected getDisplayMedia is rebuilt with desktop capture", async () => {
     assert.equal(calls.user.length, 1);
     assert.equal(calls.user[0].video.mandatory.chromeMediaSourceId, "window:42:0");
     assert.deepEqual(calls.user[0].audio, { mandatory: { chromeMediaSource: "desktop" } });
+    restore();
+});
+
+test("several requests share one desktop capture", async () => {
+    const { media, calls, created, restore } = setup();
+
+    const first = await media.getDisplayMedia({ video: { id: "screen:0:0" }, audio: true });
+    const second = await media.getDisplayMedia({ video: { id: "screen:0:0" }, audio: true });
+
+    assert.equal(calls.user.length, 1);
+    assert.equal(created.length, 1);
+    assert.notEqual(first, second);
+    assert.notEqual(first.getVideoTracks()[0], second.getVideoTracks()[0]);
+    assert.equal(second.getVideoTracks()[0].label ?? "", second.getVideoTracks()[0].label ?? "");
+    restore();
+});
+
+test("stopping one request keeps the shared capture alive", async () => {
+    const { media, created, restore } = setup();
+
+    const first = await media.getDisplayMedia({ video: true, audio: true });
+    const second = await media.getDisplayMedia({ video: true, audio: true });
+    const source = created[0];
+
+    first.getTracks().forEach(track => track.stop());
+    assert.equal(source.getTracks().some(track => track.stopped), false);
+
+    second.getTracks().forEach(track => track.stop());
+    assert.equal(source.getTracks().every(track => track.stopped), true);
+    restore();
+});
+
+test("a new capture replaces a dead source", async () => {
+    const { media, calls, created, restore } = setup();
+
+    await media.getDisplayMedia({ video: true, audio: true });
+    created[0].getTracks().forEach(track => track.stop());
+    await media.getDisplayMedia({ video: true, audio: true });
+
+    assert.equal(calls.user.length, 2);
+    restore();
+});
+
+test("audio and silent requests use separate captures", async () => {
+    const { media, calls, restore } = setup();
+
+    await media.getDisplayMedia({ video: true, audio: true });
+    await media.getDisplayMedia({ video: true, audio: false });
+
+    assert.equal(calls.user.length, 2);
+    assert.deepEqual(calls.user[0].audio, { mandatory: { chromeMediaSource: "desktop" } });
+    assert.equal(calls.user[1].audio, false);
     restore();
 });
 

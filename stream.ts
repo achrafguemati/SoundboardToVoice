@@ -32,6 +32,12 @@ export interface DisplayCaptureFallbackOptions {
     logger?: LoggerLike;
 }
 
+interface SharedCapture {
+    stream: MediaStream;
+    /** Each cloned request adds one per track; the device stops when all of them are stopped. */
+    outstanding: number;
+}
+
 export const DEFAULT_SCREEN_ID = "screen:0:0";
 
 /** Turn Discord's getDisplayMedia request into a legacy desktop capture request. */
@@ -66,6 +72,73 @@ export function installDisplayCaptureFallback({
 
     const original = media.getDisplayMedia;
 
+    // Discord asks for the same screen several times per share (preview, go-live, quality
+    // change). Every request used to open its own desktop capture, which overruns the capture
+    // pipeline and can take the renderer down while a stream is stopped. Keep one capture per
+    // kind and hand out clones, so each caller can stop its own tracks without affecting the
+    // others; the device itself stops when the last clone is stopped.
+    const captures = new Map<boolean, SharedCapture>();
+
+    function isLive(stream: MediaStream): boolean {
+        const track = stream.getVideoTracks()[0];
+        return track != null && track.readyState !== "ended";
+    }
+
+    function stopCapture(capture: SharedCapture): void {
+        for (const [withAudio, candidate] of captures) {
+            if (candidate === capture) captures.delete(withAudio);
+        }
+        capture.stream.getTracks().forEach(track => track.stop());
+    }
+
+    function release(capture: SharedCapture): void {
+        capture.outstanding -= 1;
+        if (capture.outstanding <= 0) stopCapture(capture);
+    }
+
+    function clone(capture: SharedCapture): MediaStream {
+        const tracks = capture.stream.getTracks().map(track => {
+            // Clones keep the label Discord uses as the capture id, and stopping one does not
+            // stop the other requests or the shared device.
+            const copy = typeof track.clone === "function" ? track.clone() : track;
+            let released = false;
+            const finish = () => {
+                if (released) return;
+                released = true;
+                release(capture);
+            };
+
+            const stop = copy.stop.bind(copy);
+            copy.stop = () => {
+                stop();
+                finish();
+            };
+            copy.addEventListener?.("ended", finish);
+            return copy;
+        });
+
+        capture.outstanding += tracks.length;
+
+        const Stream = capture.stream.constructor as new (tracks: MediaStreamTrack[]) => MediaStream;
+        return new Stream(tracks);
+    }
+
+    async function fallbackCapture(constraints?: DisplayMediaStreamOptions): Promise<MediaStream> {
+        const withAudio = Boolean(constraints?.audio);
+        let capture = captures.get(withAudio);
+
+        if (capture == null || !isLive(capture.stream)) {
+            if (capture != null) stopCapture(capture);
+            capture = {
+                stream: await media.getUserMedia(desktopCaptureConstraints(constraints)),
+                outstanding: 0,
+            };
+            captures.set(withAudio, capture);
+        }
+
+        return clone(capture);
+    }
+
     async function getDisplayMedia(constraints?: DisplayMediaStreamOptions): Promise<MediaStream> {
         try {
             // If the embedder ever supports it, its own capture (window/app picker) is better.
@@ -73,13 +146,14 @@ export function installDisplayCaptureFallback({
         } catch (error) {
             if (!enabled()) throw error;
             logger?.warn("Display capture is unavailable on this engine, falling back to desktop capture", error);
-            return media.getUserMedia(desktopCaptureConstraints(constraints));
+            return fallbackCapture(constraints);
         }
     }
 
     media.getDisplayMedia = getDisplayMedia;
     return () => {
         if (media.getDisplayMedia === getDisplayMedia) media.getDisplayMedia = original;
+        for (const capture of [...captures.values()]) stopCapture(capture);
     };
 }
 
