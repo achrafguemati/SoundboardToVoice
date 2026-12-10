@@ -11,15 +11,17 @@ import { DEFAULT_SCREEN_ID, desktopCaptureConstraints, installDesktopSourceAcqui
 
 class FakeTrack {
     kind;
+    label;
     stopped = false;
     readyState = "live";
     listeners = new Set();
 
-    constructor(kind) {
+    constructor(kind, label = kind) {
         this.kind = kind;
+        this.label = label;
     }
 
-    clone() { return new FakeTrack(this.kind); }
+    clone() { return new FakeTrack(this.kind, this.label); }
     stop() {
         this.stopped = true;
         this.readyState = "ended";
@@ -112,7 +114,20 @@ test("several requests share one desktop capture", async () => {
     assert.equal(created.length, 1);
     assert.notEqual(first, second);
     assert.notEqual(first.getVideoTracks()[0], second.getVideoTracks()[0]);
-    assert.equal(second.getVideoTracks()[0].label ?? "", second.getVideoTracks()[0].label ?? "");
+    assert.equal(first.getVideoTracks()[0].label, "screen:0:0");
+    assert.equal(second.getVideoTracks()[0].label, "screen:0:0");
+    restore();
+});
+
+test("each clone carries the source id Discord asked for", async () => {
+    const { media, calls, restore } = setup();
+
+    const first = await media.getDisplayMedia({ video: { id: "screen:1:0" }, audio: true });
+    const second = await media.getDisplayMedia({ video: { id: "window:42:0" }, audio: true });
+
+    assert.equal(calls.user.length, 1);
+    assert.equal(first.getVideoTracks()[0].label, "screen:1:0");
+    assert.equal(second.getVideoTracks()[0].label, "window:42:0");
     restore();
 });
 
@@ -202,7 +217,7 @@ test("a missing getDisplayMedia is left alone", () => {
     restore();
 });
 
-function engineSetup({ enabled = true, present = false, connected = true, acquireError = null } = {}) {
+function engineSetup({ enabled = true, present = false, connected = true, acquireError = null, acquireDelay = 0 } = {}) {
     const calls = { acquire: [], original: [], release: [] };
     const tracks = [new FakeTrack("video"), new FakeTrack("audio")];
     const entry = { id: "Screen", stream: new FakeStream(tracks) };
@@ -216,39 +231,51 @@ function engineSetup({ enabled = true, present = false, connected = true, acquir
         release(input) { calls.release.push(input); this.entries.set(input.id, input); },
         async acquire(description, withAudio) {
             calls.acquire.push({ description, withAudio });
+            if (acquireDelay > 0) await new Promise(resolve => setTimeout(resolve, acquireDelay));
             if (acquireError != null) throw acquireError;
             this.entries.set(entry.id, entry);
             return entry;
         },
     };
-    if (present) pool.entries.set("screen:0:0", { id: "screen:0:0" });
+    if (present) pool.entries.set("screen:0:0", entry);
+    const input = {
+        desktop: null,
+        applied: 0,
+        setDesktop(next) { this.applied += 1; this.desktop = next; },
+    };
+    const connection = { input };
     const engine = {
         desktopInputPool: pool,
-        findConnection: () => (connected ? { id: 1 } : undefined),
-        setGoLiveSource(source, context) { calls.original.push({ source, context }); },
+        findConnection: () => (connected ? connection : undefined),
+        eachConnection(callback) { callback(connection); },
+        setGoLiveSource(source, context) {
+            calls.original.push({ source, context });
+            const id = source?.desktopDescription?.id;
+            const pooled = typeof id === "string" ? pool.get(id) : undefined;
+            if (pooled != null) this.connection.input.setDesktop(pooled);
+        },
+        connection,
     };
     const warnings = [];
     const restore = installDesktopSourceAcquire({
         engine,
         enabled: () => enabled,
         logger: { warn: message => warnings.push(message) },
-        waitForConnectionMs: 20,
+        waitForConnectionMs: 40,
     });
-    return { engine, pool, calls, warnings, tracks, entry, restore };
+    return { engine, pool, calls, warnings, tracks, entry, input, connection, restore };
 }
 
 const source = { desktopDescription: { id: "screen:0:0", soundshareId: 12345 }, quality: { frameRate: 30 } };
 
 test("a source already in the pool goes straight to the engine", () => {
-    const { engine, pool, calls, restore } = engineSetup({ present: true });
+    const { engine, calls, restore } = engineSetup({ present: true });
 
     engine.setGoLiveSource(source, "stream");
 
     assert.equal(calls.original.length, 1);
     assert.equal(calls.acquire.length, 0);
-    assert.equal(calls.original[0].source, source);
-    // The existence check must not consume the entry.
-    assert.ok(pool.entries.has("screen:0:0"));
+    assert.equal(calls.original[0].source.desktopDescription.id, "Screen");
     restore();
 });
 
@@ -274,6 +301,34 @@ test("sound off does not capture system audio", async () => {
     await tick();
 
     assert.equal(calls.acquire[0].withAudio, false);
+    restore();
+});
+
+test("repeated go-live requests reuse the applied capture", async () => {
+    const { engine, calls, input, restore } = engineSetup();
+
+    engine.setGoLiveSource(source, "stream");
+    await tick();
+    engine.setGoLiveSource(source, "stream");
+    engine.setGoLiveSource({ ...source, quality: { frameRate: 60 } }, "stream");
+
+    assert.equal(calls.acquire.length, 1);
+    assert.equal(calls.original.length, 3);
+    // Re-applying the entry the connection already has must not destroy and rebuild it.
+    assert.equal(input.applied, 1);
+    restore();
+});
+
+test("a stop during acquisition discards the stale capture", async () => {
+    const { engine, calls, tracks, restore } = engineSetup({ acquireDelay: 30 });
+
+    engine.setGoLiveSource(source, "stream");
+    engine.setGoLiveSource(null, "stream");
+    await new Promise(resolve => setTimeout(resolve, 120));
+
+    assert.equal(calls.original.length, 1);
+    assert.equal(calls.original[0].source, null);
+    assert.ok(tracks.every(track => track.stopped));
     restore();
 });
 

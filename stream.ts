@@ -40,11 +40,16 @@ interface SharedCapture {
 
 export const DEFAULT_SCREEN_ID = "screen:0:0";
 
-/** Turn Discord's getDisplayMedia request into a legacy desktop capture request. */
-export function desktopCaptureConstraints(constraints?: DisplayMediaStreamOptions): MediaStreamConstraints {
+/** The desktop source id Discord asked for, e.g. screen:0:0. */
+export function desktopSourceId(constraints?: DisplayMediaStreamOptions): string {
     const video = constraints?.video;
     const id = typeof video === "object" && video != null ? (video as { id?: unknown }).id : undefined;
-    const sourceId = typeof id === "string" && id.length > 0 ? id : DEFAULT_SCREEN_ID;
+    return typeof id === "string" && id.length > 0 ? id : DEFAULT_SCREEN_ID;
+}
+
+/** Turn Discord's getDisplayMedia request into a legacy desktop capture request. */
+export function desktopCaptureConstraints(constraints?: DisplayMediaStreamOptions): MediaStreamConstraints {
+    const sourceId = desktopSourceId(constraints);
 
     return {
         audio: constraints?.audio ? { mandatory: { chromeMediaSource: "desktop" } } : false,
@@ -96,11 +101,14 @@ export function installDisplayCaptureFallback({
         if (capture.outstanding <= 0) stopCapture(capture);
     }
 
-    function clone(capture: SharedCapture): MediaStream {
+    function clone(capture: SharedCapture, sourceId: string): MediaStream {
         const tracks = capture.stream.getTracks().map(track => {
             // Clones keep the label Discord uses as the capture id, and stopping one does not
             // stop the other requests or the shared device.
             const copy = typeof track.clone === "function" ? track.clone() : track;
+            // A clone copies the label of the device, not the id Discord asked for, so the
+            // engine would pool it under "Screen" and never find it again by "screen:0:0".
+            if (copy.kind === "video") Object.defineProperty(copy, "label", { value: sourceId, configurable: true });
             let released = false;
             const finish = () => {
                 if (released) return;
@@ -125,6 +133,7 @@ export function installDisplayCaptureFallback({
 
     async function fallbackCapture(constraints?: DisplayMediaStreamOptions): Promise<MediaStream> {
         const withAudio = Boolean(constraints?.audio);
+        const sourceId = desktopSourceId(constraints);
         let capture = captures.get(withAudio);
 
         if (capture == null || !isLive(capture.stream)) {
@@ -136,7 +145,7 @@ export function installDisplayCaptureFallback({
             captures.set(withAudio, capture);
         }
 
-        return clone(capture);
+        return clone(capture, sourceId);
     }
 
     async function getDisplayMedia(constraints?: DisplayMediaStreamOptions): Promise<MediaStream> {
@@ -176,9 +185,21 @@ export interface DesktopInputPoolLike {
     acquire(description: Record<string, unknown>, withAudio?: boolean): Promise<DesktopInputLike>;
 }
 
+export interface DesktopInputConsumerLike {
+    desktop?: DesktopInputLike | null;
+    setDesktop?(input: DesktopInputLike | null): void;
+}
+
+export interface ConnectionLike {
+    input?: DesktopInputConsumerLike;
+}
+
+type SetDesktop = NonNullable<DesktopInputConsumerLike["setDesktop"]>;
+
 export interface MediaEngineLike {
     desktopInputPool?: DesktopInputPoolLike;
     findConnection?(context: unknown): unknown;
+    eachConnection?(callback: (connection: ConnectionLike) => void, context?: unknown): void;
     setGoLiveSource?(source: unknown, context: unknown): void;
 }
 
@@ -209,53 +230,161 @@ export function installDesktopSourceAcquire({
     if (engine == null || pool == null || typeof engine.setGoLiveSource !== "function") return () => { };
 
     const original = engine.setGoLiveSource;
-    let stopped = false;
-    let pending: DesktopInputLike | undefined;
+    // Without release() a pooled entry cannot be handed to the engine twice, so only cache then.
+    const canReuse = typeof pool.release === "function";
 
-    // The pool's get() removes the entry, so an existence check has to put it straight back.
-    function peek(id: string): DesktopInputLike | undefined {
-        const entry = pool.get(id);
-        if (entry != null) pool.release?.(entry);
-        return entry;
+    let stopped = false;
+    const entries = new Map<string, DesktopInputLike>();
+    const requests = new Map<string, Promise<DesktopInputLike>>();
+    // Discord asks for the same source several times (preview, go-live, quality). The newest
+    // request owns the work; older ones must not apply a stale capture afterwards.
+    const generations = new Map<unknown, number>();
+    const active = new Map<unknown, string | null>();
+    const patchedInputs = new Map<DesktopInputConsumerLike, { wrapper: SetDesktop; original: SetDesktop; }>();
+
+    function isLive(entry: DesktopInputLike): boolean {
+        const track = entry.stream?.getVideoTracks()[0];
+        return track != null && track.readyState !== "ended";
+    }
+
+    function stopInput(entry: DesktopInputLike): void {
+        entry.stream?.getTracks().forEach(track => track.stop());
+    }
+
+    function discard(requestedId: string, entry: DesktopInputLike): void {
+        if (entries.get(requestedId) === entry) entries.delete(requestedId);
+        const pooled = pool!.get(entry.id);
+        if (pooled != null && pooled !== entry) stopInput(pooled);
+        stopInput(entry);
+    }
+
+    function cached(id: string): DesktopInputLike | undefined {
+        const entry = entries.get(id);
+        if (entry == null) return;
+        if (isLive(entry)) return entry;
+        entries.delete(id);
+    }
+
+    function acquire(id: string, description: Record<string, unknown>): Promise<DesktopInputLike> {
+        const existing = requests.get(id);
+        if (existing != null) return existing;
+
+        const request = pool!.acquire(description, Boolean(description.soundshareId)).then(entry => {
+            requests.delete(id);
+            entries.set(id, entry);
+            return entry;
+        }, error => {
+            requests.delete(id);
+            throw error;
+        });
+        requests.set(id, request);
+        return request;
+    }
+
+    // Re-applying the entry Discord already has destroys its own tracks (setDesktop calls
+    // destroyStreams), which is how three captures per share turned into three track swaps.
+    function patchConnections(): void {
+        engine!.eachConnection?.(connection => {
+            const input = connection.input;
+            const setDesktop = input?.setDesktop;
+            if (input == null || typeof setDesktop !== "function" || patchedInputs.has(input)) return;
+
+            const wrapper: SetDesktop = function (this: DesktopInputConsumerLike, entry) {
+                if (this.desktop === entry) return;
+                return setDesktop.call(this, entry);
+            };
+            input.setDesktop = wrapper;
+            patchedInputs.set(input, { wrapper, original: setDesktop });
+        });
     }
 
     engine.setGoLiveSource = function (source: GoLiveSource | null, context: unknown) {
-        if (stopped || source == null || !enabled()) return original.call(this, source, context);
+        patchConnections();
 
-        const description = source.desktopDescription;
+        const generation = (generations.get(context) ?? 0) + 1;
+        generations.set(context, generation);
+
+        const description = source?.desktopDescription;
         const requestedId = description?.id;
-        if (description == null || typeof requestedId !== "string") return original.call(this, source, context);
-        if (peek(requestedId) != null) return original.call(this, source, context);
+        if (stopped || source == null || !enabled() || description == null || typeof requestedId !== "string") {
+            active.set(context, null);
+            return original.call(this, source, context);
+        }
+
+        active.set(context, requestedId);
+
+        if (canReuse) {
+            // Every capture that reports the same id would be a second desktop grab, so reuse
+            // the one already applied and let the connection skip the duplicate setDesktop.
+            const entry = cached(requestedId);
+            if (entry != null) {
+                const pooled = pool.get(requestedId);
+                if (pooled != null && pooled !== entry) stopInput(pooled);
+                pool.release!(entry);
+                return original.call(this, { ...source, desktopDescription: { ...description, id: entry.id } }, context);
+            }
+
+            // A source acquired by Discord itself (quick share) is already waiting in the pool.
+            const pooled = pool.get(requestedId);
+            if (pooled != null) {
+                if (isLive(pooled)) {
+                    pool.release!(pooled);
+                    entries.set(requestedId, pooled);
+                    return original.call(this, { ...source, desktopDescription: { ...description, id: pooled.id } }, context);
+                }
+                stopInput(pooled);
+            }
+        }
 
         void (async () => {
-            // The engine keys pool entries by the id the capture reports, which is not always
-            // the id Discord asked for, so the source is re-keyed to the entry we got back.
-            const entry = await pool.acquire(description, Boolean(description.soundshareId));
-            pending = entry;
+            let entry: DesktopInputLike;
+            try {
+                entry = await acquire(requestedId, description);
+            } catch (error) {
+                logger?.warn("Failed to prepare the screen capture for the stream", error);
+                return;
+            }
+
+            if (stopped) {
+                discard(requestedId, entry);
+                return;
+            }
+
+            if (generations.get(context) !== generation) {
+                // A newer go-live replaced this request. Keep the capture only when that newer
+                // request asks for the same source, otherwise it is recording for nobody.
+                if (active.get(context) !== requestedId) discard(requestedId, entry);
+                return;
+            }
 
             const deadline = Date.now() + waitForConnectionMs;
             while (!stopped && engine.findConnection != null && engine.findConnection(context) == null && Date.now() < deadline) {
                 await new Promise(resolve => setTimeout(resolve, 100));
             }
 
-            if (stopped || !enabled() || engine.findConnection?.(context) == null) {
-                // Nobody will take this capture: stop it instead of leaving the screen recorded.
-                entry.stream?.getTracks().forEach(track => track.stop());
-                pool.get(entry.id);
-                pending = undefined;
+            if (stopped || !enabled() || generations.get(context) !== generation || engine.findConnection?.(context) == null) {
+                discard(requestedId, entry);
                 return;
             }
 
-            pending = undefined;
+            // The engine keys pool entries by the id the capture reports; the clone carries the
+            // id Discord asked for, so the pool lookup inside the engine now succeeds.
             original.call(engine, { ...source, desktopDescription: { ...description, id: entry.id } }, context);
         })().catch(error => logger?.warn("Failed to prepare the screen capture for the stream", error));
     };
 
     return () => {
         stopped = true;
-        // A capture that never reached the engine must not keep running.
-        pending?.stream?.getTracks().forEach(track => track.stop());
-        pending = undefined;
+        for (const [id, entry] of entries) {
+            const pooled = pool.get(id);
+            if (pooled != null && pooled !== entry) stopInput(pooled);
+            stopInput(entry);
+        }
+        entries.clear();
+        for (const [input, patch] of patchedInputs) {
+            if (input.setDesktop === patch.wrapper) input.setDesktop = patch.original;
+        }
+        patchedInputs.clear();
         engine.setGoLiveSource = original;
     };
 }
