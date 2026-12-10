@@ -26,7 +26,7 @@ Advanced: add `-NoInject` to skip injection, or `-VencordDir <path>` to use an e
 
 ## What this version changes
 
-- Updated for Discord stable build **689480** and Vencord **1.15.22**.
+- Updated for Discord stable build **690964** and Vencord **1.15.22**.
 - Removed the `SOUNDBOARD_TRACK_USAGE` dispatch, so playing a sound no longer records it in Discord's synced "frequently used" data.
 - Added a decoded-audio cache, so replaying a sound starts instantly instead of decoding it again.
 - The soundboard picker no longer shows padlocks or the "join sounds with Nitro" banner for sounds the plugin unlocks.
