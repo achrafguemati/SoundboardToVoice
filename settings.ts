@@ -37,4 +37,9 @@ export const settings = definePluginSettings({
         default: true,
         restartNeeded: true,
     },
+    fixStreamAudio: {
+        type: OptionType.BOOLEAN,
+        description: "On Discord Desktop, restore screen sharing under Force WebRTC. Shares your main screen with system audio; Discord's window picker cannot be used on that engine",
+        default: true,
+    },
 });

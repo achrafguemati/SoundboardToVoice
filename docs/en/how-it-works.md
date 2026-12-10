@@ -77,6 +77,25 @@ This logic is in [`mixer.ts`](../../mixer.ts). It imports nothing from Vencord o
 2. decodes it and hands the buffer to the mixer;
 3. dispatches `GUILD_SOUNDBOARD_SOUND_PLAY_LOCALLY` so Discord plays it to you the usual way (*Hear Sounds* setting), and `SOUNDBOARD_TRACK_USAGE` so the "frequently used" list keeps working.
 
+## 4. Screen sharing on the WebRTC engine (`stream.ts`)
+
+Forcing the engine also changes how screen sharing is captured. The native engine records the screen inside `discord_voice.node`; the WebRTC engine asks the browser through `navigator.mediaDevices.getDisplayMedia` instead. Electron ships no display-media handler and Discord does not install one, so that call rejects with `NotSupportedError`: the stream stays black and Discord reports error 1001 (`stream-soundshare-failed`).
+
+The plugin wraps `getDisplayMedia` in `start()` and removes the wrapper in `stop()`. When the original call fails, it rebuilds the same request with the browser's legacy desktop capture:
+
+| Request field | Fallback |
+|---|---|
+| source id (`constraints.video.id`, for example `window:123:0`) | passed as `chromeMediaSourceId` |
+| audio requested | `chromeMediaSource: "desktop"`, the system audio mix |
+| no id | primary screen, `screen:0:0` |
+
+Two consequences are worth knowing:
+
+- Chromium ignores the window id on Windows and always captures the primary screen, so the fallback cannot share a single window.
+- The audio track is the whole system mix (the native engine can isolate one process), so other sounds in the call can be picked up too.
+
+The wrapper patches `navigator.mediaDevices` at runtime instead of a webpack module, so `tools/check-patches.mjs` does not cover it. `tests/stream.test.mjs` covers the constraint mapping and the enabled/disabled paths with fake media devices.
+
 ## When a Discord update breaks a patch
 
 1. Run `node tools/check-patches.mjs`. It reports each patch as `ok` or `FAIL`, and says whether the `find` or a `match` stopped matching.

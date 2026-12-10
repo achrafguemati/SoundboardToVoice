@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Vencord, a Discord client mod
  * Copyright (c) 2026 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -14,6 +14,7 @@ import { AudioInputLike, createMixer } from "./mixer";
 import { audioPatches, enginePatches, nitroPatches, soundboardPatches, uiPatches } from "./patches";
 import { settings } from "./settings";
 import { createSoundCache, toGain } from "./sounds";
+import { installDisplayCaptureFallback } from "./stream";
 
 interface SoundboardSound {
     soundId: string;
@@ -38,6 +39,7 @@ const sounds = createSoundCache({
 
 const decodedSounds = new Map<string, AudioBuffer>();
 let decodedContext: AudioContext | undefined;
+let removeDisplayCaptureFallback: (() => void) | undefined;
 const MAX_DECODED_SOUNDS = 16;
 
 async function decodeSound(context: AudioContext, soundId: string): Promise<AudioBuffer> {
@@ -143,12 +145,25 @@ export default definePlugin({
                 noPersist: true,
             });
         }
+
+        // Discord's WebRTC engine asks for desktop audio through getDisplayMedia, which Electron
+        // cannot provide; without this the stream dies with error 1001 (stream-soundshare-failed).
+        if (IS_DISCORD_DESKTOP) {
+            removeDisplayCaptureFallback = installDisplayCaptureFallback({
+                media: navigator.mediaDevices,
+                enabled: () => settings.store.fixStreamAudio,
+                logger,
+            });
+        }
     },
 
     stop() {
+        removeDisplayCaptureFallback?.();
+        removeDisplayCaptureFallback = undefined;
         mixer.stopAll();
         sounds.clear();
         decodedSounds.clear();
         decodedContext = undefined;
     },
 });
+

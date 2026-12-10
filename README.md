@@ -31,7 +31,8 @@ Advanced: add `-NoInject` to skip injection, or `-VencordDir <path>` to use an e
 - Added a decoded-audio cache, so replaying a sound starts instantly instead of decoding it again.
 - The soundboard picker no longer shows padlocks or the "join sounds with Nitro" banner for sounds the plugin unlocks.
 - Cleaner errors, safer audio-source cleanup, and conflict detection for `SoundboardPermissionsBypass` / `SoundboardUnlocker`.
-- All patches validated against the live Discord bundle, with 40 passing unit tests.
+- Screen sharing works again under **Force WebRTC**: Electron never hands Discord a display stream, so streams used to fail with error **1001**. The plugin now captures the desktop itself, sharing the main screen with system audio.
+- All patches validated against the live Discord bundle, with 49 passing unit tests.
 
 ## How it works, in short
 
@@ -93,6 +94,7 @@ If you use the [vencord-plugin-pack](https://github.com/achrafguemati/vencord-pl
 | Send while muted | on | Sends sounds while you are self-muted; your real microphone stays silent. |
 | Unlock all sounds | on | Shows sounds from every server in every channel, and hides the Nitro locks and upsell banner in the picker. Needs a restart. |
 | Force WebRTC | on | Discord Desktop only. Required so the plugin can mix into the microphone. Needs a restart. |
+| Fix screen sharing | on | Restores screen sharing under Force WebRTC. Shares your main screen with system audio; the window picker is not available on that engine. |
 
 ## Troubleshooting
 
@@ -114,6 +116,10 @@ node tools/check-patches.mjs
 
 The checker downloads the current web bundle, applies every patch, and reports which one broke.
 
+**Screen share is black or Discord shows error 1001 (stream-soundshare-failed)**
+
+Discord's WebRTC engine asks Electron for a display stream, and Electron refuses. Keep **Fix screen sharing** on and restart Discord: the plugin captures your main screen with system audio instead. Sharing one window or one application is not possible on that engine. If you need Discord's normal picker, turn **Force WebRTC** off, at the cost of the soundboard.
+
 **Noise suppression, Krisp, clips, or screen-share audio changed**
 
 Those features belong to Discord's native voice engine. Disable **Force WebRTC** (or the plugin) and restart to go back. The plugin cannot send sounds on the native engine.
@@ -124,7 +130,8 @@ Enable **Unlock all sounds**, restart Discord, and open the soundboard from a vo
 
 ## Limitations
 
-- The WebRTC engine is not the native engine. Krisp may not be available, and screen-share audio, clips, and the overlay have not been verified with the switch.
+- The WebRTC engine is not the native engine. Krisp may not be available, and clips and the overlay have not been verified with the switch.
+- With **Force WebRTC**, screen sharing captures the whole main screen and the system audio mix, not a single window or application: Electron cannot provide Discord's normal display capture.
 - A server mute or a stage "audience" role still silences you, sounds included.
 - Discord updates can break minified-code patches; use the checker and update the regexes.
 - Sounds are sent as your voice, so normal server rules about microphones and soundboards still apply.
