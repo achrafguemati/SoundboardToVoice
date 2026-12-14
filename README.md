@@ -20,7 +20,7 @@ Click the button to download `install.bat`. You do not need to download a ZIP or
 3. Confirm when it asks to close Discord. It downloads the plugin and Vencord if needed, builds, injects, and restarts Discord.
 4. Enable **SoundboardToVoice** in **Settings â†’ Vencord â†’ Plugins**, keep **Force WebRTC** on, and restart Discord if the plugin asks.
 
-Requirements: Windows, Node.js 18+, Discord Desktop or Vesktop. pnpm is enabled automatically through corepack.
+Requirements: Windows, Discord Desktop or Vesktop. Node.js is downloaded automatically if it is missing; no Git needed.
 
 Advanced: add `-NoInject` to skip injection, or `-VencordDir <path>` to use an existing Vencord checkout.
 
@@ -64,7 +64,7 @@ The remaining trade-off is the WebRTC engine switch on Discord Desktop. It may l
 ## Requirements
 
 - Vencord **built from source** (userplugins cannot be added to the prebuilt installer version).
-- Node.js and pnpm (you already have them if you built Vencord).
+- Node.js and pnpm for manual builds (the installer downloads them automatically if missing).
 - Discord Desktop, Vesktop, or a Chromium browser.
 
 ## Install
