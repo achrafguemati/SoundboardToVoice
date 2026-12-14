@@ -22,7 +22,30 @@ function Require-Command([string]$Name, [string]$Hint) {
     }
 }
 
-Require-Command git "Install Git from https://git-scm.com/download/win"
+function Expand-GitHubRepo([string]$Repo, [string]$Destination) {
+    $base = ($Repo.TrimEnd("/") -replace "\.git$", "")
+    $zip = Join-Path ([IO.Path]::GetTempPath()) ("repo-" + [guid]::NewGuid().ToString("N") + ".zip")
+    $staging = Join-Path ([IO.Path]::GetTempPath()) ("repo-" + [guid]::NewGuid().ToString("N"))
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $previous = $ProgressPreference
+        $ProgressPreference = "SilentlyContinue"
+        try {
+            Invoke-WebRequest "$base/archive/HEAD.zip" -OutFile $zip -UseBasicParsing
+        } finally {
+            $ProgressPreference = $previous
+        }
+        Expand-Archive -Path $zip -DestinationPath $staging -Force
+        $root = Get-ChildItem $staging -Directory | Select-Object -First 1
+        if ($root -eq $null) { Fail "The downloaded archive is empty." }
+        if (Test-Path $Destination) { Remove-Item -Recurse -Force $Destination }
+        New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+        Get-ChildItem -Force $root.FullName | ForEach-Object { Move-Item $_.FullName -Destination $Destination -Force }
+    } finally {
+        Remove-Item -Recurse -Force $zip, $staging -ErrorAction SilentlyContinue
+    }
+}
+
 Require-Command node "Install Node.js 18 or newer from https://nodejs.org"
 
 $script:UseCorepack = $false
@@ -57,10 +80,11 @@ if (-not (Test-Path (Join-Path $VencordDir "package.json"))) {
     if (Test-Path $VencordDir) {
         Fail "'$VencordDir' exists but is not a Vencord checkout. Move it away or pass -VencordDir <path>."
     }
-    Write-Host "Cloning Vencord into $VencordDir ..."
-    & git clone https://github.com/Vendicated/Vencord.git $VencordDir
-    if ($LASTEXITCODE -ne 0) {
-        Fail "Could not clone Vencord. Check your internet connection."
+    Write-Host "Downloading Vencord into $VencordDir ..."
+    try {
+        Expand-GitHubRepo "https://github.com/Vendicated/Vencord" $VencordDir
+    } catch {
+        Fail "Could not download Vencord. Check your internet connection. $_"
     }
 }
 
@@ -89,6 +113,9 @@ $excluded = @(
 Get-ChildItem -Force $pluginSource | Where-Object { $excluded -notcontains $_.Name } | ForEach-Object {
     Copy-Item -Path $_.FullName -Destination $dest -Recurse -Force
 }
+
+$env:VENCORD_HASH = "unknown"
+$env:VENCORD_REMOTE = "Vendicated/Vencord"
 
 Push-Location $VencordDir
 try {

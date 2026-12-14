@@ -20,7 +20,7 @@ Click the button to download `install.bat`. You do not need to download a ZIP or
 3. Confirm when it asks to close Discord. It downloads the plugin and Vencord if needed, builds, injects, and restarts Discord.
 4. Enable **SoundboardToVoice** in **Settings â†’ Vencord â†’ Plugins**, keep **Force WebRTC** on, and restart Discord if the plugin asks.
 
-Requirements: Windows, Git, Node.js 18+, Discord Desktop or Vesktop. pnpm is enabled automatically through corepack.
+Requirements: Windows, Node.js 18+, Discord Desktop or Vesktop. pnpm is enabled automatically through corepack.
 
 Advanced: add `-NoInject` to skip injection, or `-VencordDir <path>` to use an existing Vencord checkout.
 
@@ -64,17 +64,18 @@ The remaining trade-off is the WebRTC engine switch on Discord Desktop. It may l
 ## Requirements
 
 - Vencord **built from source** (userplugins cannot be added to the prebuilt installer version).
-- Git, Node.js, and pnpm (you already have them if you built Vencord).
+- Node.js and pnpm (you already have them if you built Vencord).
 - Discord Desktop, Vesktop, or a Chromium browser.
 
 ## Install
 
 ### Manual install
 
+1. Download the repository ZIP from GitHub and extract the `SoundboardToVoice` folder into `Vencord/src/userplugins`
+2. Run:
+
 ```bash
-cd Vencord/src/userplugins
-git clone https://github.com/achrafguemati/SoundboardToVoice soundboardToVoice
-cd ../..
+cd Vencord
 pnpm install
 pnpm build
 ```
