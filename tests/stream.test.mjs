@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DEFAULT_SCREEN_ID, desktopCaptureConstraints, installDesktopSourceAcquire, installDisplayCaptureFallback } from "../stream.ts";
+import { DEFAULT_SCREEN_ID, desktopCaptureConstraints, desktopCaptureSourceId, installDesktopSourceAcquire, installDisplayCaptureFallback } from "../stream.ts";
 
 class FakeTrack {
     kind;
@@ -90,6 +90,14 @@ test("falls back to the primary screen when no id is given", () => {
     assert.equal(desktopCaptureConstraints().video.mandatory.chromeMediaSourceId, DEFAULT_SCREEN_ID);
 });
 
+test("normalizes source ids for the legacy desktop capturer", () => {
+    assert.equal(desktopCaptureSourceId("window:42"), "window:42:0");
+    assert.equal(desktopCaptureSourceId("screen:1"), "screen:1:0");
+    assert.equal(desktopCaptureSourceId("window:42:0"), "window:42:0");
+    assert.equal(desktopCaptureSourceId("screen-handle:196717"), DEFAULT_SCREEN_ID);
+    assert.equal(desktopCaptureConstraints({ video: { id: "window:42" } }).video.mandatory.chromeMediaSourceId, "window:42:0");
+});
+
 test("a rejected getDisplayMedia is rebuilt with desktop capture", async () => {
     const { media, calls, restore } = setup();
 
@@ -120,14 +128,90 @@ test("several requests share one desktop capture", async () => {
 });
 
 test("each clone carries the source id Discord asked for", async () => {
-    const { media, calls, restore } = setup();
+    const { media, calls, created, restore } = setup();
 
     const first = await media.getDisplayMedia({ video: { id: "screen:1:0" }, audio: true });
     const second = await media.getDisplayMedia({ video: { id: "window:42:0" }, audio: true });
 
-    assert.equal(calls.user.length, 1);
+    assert.equal(calls.user.length, 2);
+    assert.equal(calls.user[0].video.mandatory.chromeMediaSourceId, "screen:1:0");
+    assert.equal(calls.user[1].video.mandatory.chromeMediaSourceId, "window:42:0");
     assert.equal(first.getVideoTracks()[0].label, "screen:1:0");
     assert.equal(second.getVideoTracks()[0].label, "window:42:0");
+    assert.notEqual(created[0], created[1]);
+    restore();
+});
+
+test("switching source captures the new source instead of cloning the old one", async () => {
+    const { media, calls, created } = setup();
+
+    const first = await media.getDisplayMedia({ video: { id: "screen:0:0" }, audio: true });
+    const second = await media.getDisplayMedia({ video: { id: "screen:1:0" }, audio: true });
+
+    assert.equal(calls.user.length, 2);
+    assert.equal(calls.user[1].video.mandatory.chromeMediaSourceId, "screen:1:0");
+    assert.equal(second.getVideoTracks()[0].label, "screen:1:0");
+    assert.notEqual(created[0], created[1]);
+
+    first.getTracks().forEach(track => track.stop());
+    assert.equal(created[0].getTracks().every(track => track.stopped), true);
+    assert.equal(created[1].getTracks().some(track => track.stopped), false);
+    second.getTracks().forEach(track => track.stop());
+    assert.equal(created[1].getTracks().every(track => track.stopped), true);
+});
+
+test("a short window source id is normalized but its clone keeps Discord's id", async () => {
+    const { media, calls, restore } = setup();
+
+    const stream = await media.getDisplayMedia({ video: { id: "window:42" }, audio: true });
+
+    assert.equal(calls.user[0].video.mandatory.chromeMediaSourceId, "window:42:0");
+    assert.equal(stream.getVideoTracks()[0].label, "window:42");
+    restore();
+});
+
+test("falls back to the primary screen when the requested window cannot be captured", async () => {
+    const calls = [];
+    const media = {
+        getDisplayMedia: async () => { throw notSupported(); },
+        getUserMedia: async constraints => {
+            calls.push(constraints);
+            const id = constraints.video.mandatory.chromeMediaSourceId;
+            if (id.startsWith("window:")) throw new DOMException("Could not start video source", "NotReadableError");
+            return new FakeStream([new FakeTrack("video"), new FakeTrack("audio")]);
+        },
+    };
+    const warnings = [];
+    const restore = installDisplayCaptureFallback({
+        media,
+        enabled: () => true,
+        logger: { warn: message => warnings.push(message) },
+    });
+
+    const stream = await media.getDisplayMedia({ video: { id: "window:42:0" }, audio: true });
+
+    assert.deepEqual(calls.map(call => call.video.mandatory.chromeMediaSourceId), ["window:42:0", "window:42:0", DEFAULT_SCREEN_ID]);
+    assert.equal(stream.getVideoTracks()[0].label, "window:42:0");
+    assert.equal(warnings.filter(message => /primary screen/.test(message)).length, 1);
+    restore();
+});
+
+test("a transient NotReadableError is retried before giving up", async () => {
+    let attempts = 0;
+    const media = {
+        getDisplayMedia: async () => { throw notSupported(); },
+        getUserMedia: async () => {
+            attempts += 1;
+            if (attempts === 1) throw new DOMException("Could not start video source", "NotReadableError");
+            return new FakeStream([new FakeTrack("video")]);
+        },
+    };
+    const restore = installDisplayCaptureFallback({ media, enabled: () => true });
+
+    const stream = await media.getDisplayMedia({ video: true });
+
+    assert.equal(attempts, 2);
+    assert.equal(stream.getVideoTracks()[0].label, DEFAULT_SCREEN_ID);
     restore();
 });
 
