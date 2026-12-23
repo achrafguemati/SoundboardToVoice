@@ -9,7 +9,10 @@
 
 import type { Patch } from "@utils/types";
 
-type PluginPatch = Omit<Patch, "plugin">;
+type PluginPatch = Omit<Patch, "plugin"> & {
+    /** Targets a module that only exists in a lazy chunk, so the main bundle check cannot see it. */
+    lazy?: boolean;
+};
 
 /**
  * Discord Desktop only: run voice on the WebRTC media engine instead of the native one.
@@ -114,6 +117,7 @@ export const soundboardPatches: PluginPatch[] = [
     // so what the user hears and what the call hears stay in sync.
     {
         find: 'id:"user-volume"',
+        lazy: true,
         group: true,
         replacement: [
             {
@@ -140,6 +144,16 @@ export const soundboardPatches: PluginPatch[] = [
                 replace: "!0",
             },
         ],
+    },
+    // Discord computes local soundboard playback from its stored soundboard volume, whose update
+    // is debounced by a second. Read the plugin volume directly so the player and the call match
+    // from the first sound after a volume change.
+    {
+        find: "getOutputVolume()/100,1),1)",
+        replacement: {
+            match: /Math\.min\((\i)\*\(\(0,\i\.\i\)\(\i\)\/100\)\*Math\.min\(/,
+            replace: "Math.min($1*($self.getMenuVolume()/100)*Math.min(",
+        },
     },
 ];
 

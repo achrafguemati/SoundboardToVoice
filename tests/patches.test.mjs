@@ -129,6 +129,16 @@ test("soundboard: sending a sound is replaced by the plugin", () => {
     ].join(""));
 });
 
+test("soundboard: local playback uses the plugin volume immediately", () => {
+    assert.equal(
+        patchWith(
+            soundboardPatches[5],
+            "function V(e,t){return Math.min(e*((0,a.M)(t)/100)*Math.min(r.Ay.getOutputVolume()/100,1),1)}",
+        ),
+        "function V(e,t){return Math.min(e*($self.getMenuVolume()/100)*Math.min(r.Ay.getOutputVolume()/100,1),1)}",
+    );
+});
+
 test("nitro: sounds from every server are allowed", () => {
     assert.equal(
         patchWith(nitroPatches[0], "function C(e){return h(r.bb.SOUNDBOARD_EVERYWHERE,e)}function O(e){return h(r.bb.CUSTOM_CALL_SOUNDS,e)}"),
@@ -159,7 +169,7 @@ test("ui: the Nitro upsell banner is hidden", () => {
 test("every patch is covered by a test above", () => {
     assert.deepEqual(
         [enginePatches.length, audioPatches.length, soundboardPatches.length, uiPatches.length, nitroPatches.length],
-        [4, 1, 5, 2, 1],
+        [4, 1, 6, 2, 1],
         "a patch was added or removed: update the tests in this file",
     );
 });

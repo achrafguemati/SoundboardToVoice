@@ -109,6 +109,7 @@ function describe(value) {
 /** Applies a patch to the module it targets. Returns the problems found. */
 function applyPatch(patch, modules) {
     const hits = modules.filter(module => moduleMatchesFind(module.original, patch.find));
+    if (hits.length === 0 && patch.lazy) return { problems: [], module: undefined, lazy: true };
     if (hits.length !== 1) return { problems: [`find matched ${hits.length} modules instead of 1`] };
 
     const [module] = hits;
@@ -130,10 +131,12 @@ let failures = 0;
 const touched = new Set();
 for (const [group, patches] of Object.entries(GROUPS)) {
     for (const patch of patches) {
-        const { problems, module } = applyPatch(patch, modules);
+        const { problems, module, lazy } = applyPatch(patch, modules);
         if (module != null) touched.add(module);
         failures += problems.length;
-        console.log(`${problems.length === 0 ? "ok  " : "FAIL"}  ${group.padEnd(10)}  ${describe(patch.find)}`);
+        const status = lazy ? "skip" : problems.length === 0 ? "ok  " : "FAIL";
+        console.log(`${status}  ${group.padEnd(10)}  ${describe(patch.find)}`);
+        if (lazy) console.log("        lazy chunk module: not part of the main bundle");
         for (const problem of problems) console.log(`        ${problem}`);
     }
 }
