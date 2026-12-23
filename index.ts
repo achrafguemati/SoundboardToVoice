@@ -16,6 +16,7 @@ import { audioPatches, enginePatches, nitroPatches, soundboardPatches, uiPatches
 import { settings } from "./settings";
 import { createSoundCache, clampVolumePercent, toGain, toNativeVolume } from "./sounds";
 import { installDisplayCaptureFallback, installMediaEnginePatch, MediaEngineStoreLike } from "./stream";
+import { CodecEngineStoreLike, installCodecCompatibilityForStore } from "./webrtcCodecCompat";
 
 interface SoundboardSound {
     soundId: string;
@@ -25,9 +26,9 @@ interface SoundboardSound {
 
 const logger = new Logger("SoundboardToVoice");
 
-function getMediaEngineStore(): MediaEngineStoreLike | undefined {
+function getMediaEngineStore(): (MediaEngineStoreLike & CodecEngineStoreLike) | undefined {
     try {
-        return findByProps("getMediaEngine") as MediaEngineStoreLike | undefined;
+        return findByProps("getMediaEngine") as (MediaEngineStoreLike & CodecEngineStoreLike) | undefined;
     } catch {
         return undefined;
     }
@@ -50,6 +51,7 @@ const decodedSounds = new Map<string, AudioBuffer>();
 let decodedContext: AudioContext | undefined;
 let removeDisplayCaptureFallback: (() => void) | undefined;
 let removeDesktopSourceAcquire: (() => void) | undefined;
+let removeCodecCompatibility: (() => void) | undefined;
 let syncedNativeVolume: number | undefined;
 const MAX_DECODED_SOUNDS = 16;
 
@@ -214,10 +216,20 @@ export default definePlugin({
                 enabled: () => settings.store.fixStreamAudio,
                 logger,
             });
+            // The browser engine can only encode VP8, but Discord otherwise advertises and
+            // selects H264, which leaves remote viewers on a black screen. Keep codec
+            // negotiation scoped to the WebRTC engine so the native engine is untouched.
+            removeCodecCompatibility = installCodecCompatibilityForStore({
+                store: getMediaEngineStore(),
+                enabled: () => settings.store.forceWebRTC,
+                logger,
+            });
         }
     },
 
     stop() {
+        removeCodecCompatibility?.();
+        removeCodecCompatibility = undefined;
         removeDesktopSourceAcquire?.();
         removeDesktopSourceAcquire = undefined;
         removeDisplayCaptureFallback?.();
