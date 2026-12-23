@@ -1,4 +1,4 @@
-﻿# SoundboardToVoice
+# SoundboardToVoice
 
 A Vencord userplugin that plays Discord soundboard sounds **through your microphone**, so everyone in the call hears them.
 
@@ -20,7 +20,7 @@ Click the button to download `install.bat`. You do not need to download a ZIP or
 3. Confirm when it asks to close Discord. It downloads the plugin and Vencord if needed, builds, injects, and restarts Discord.
 4. Enable **SoundboardToVoice** in **Settings â†’ Vencord â†’ Plugins**, keep **Force WebRTC** on, and restart Discord if the plugin asks.
 
-Requirements: Windows, Discord Desktop or Vesktop. Node.js is downloaded automatically if it is missing; no Git needed.
+Requirements: Windows, Git, Node.js 18+, Discord Desktop or Vesktop. pnpm is enabled automatically through corepack.
 
 Advanced: add `-NoInject` to skip injection, or `-VencordDir <path>` to use an existing Vencord checkout.
 
@@ -31,8 +31,8 @@ Advanced: add `-NoInject` to skip injection, or `-VencordDir <path>` to use an e
 - Added a decoded-audio cache, so replaying a sound starts instantly instead of decoding it again.
 - The soundboard picker no longer shows padlocks or the "join sounds with Nitro" banner for sounds the plugin unlocks.
 - Cleaner errors, safer audio-source cleanup, and conflict detection for `SoundboardPermissionsBypass` / `SoundboardUnlocker`.
-- Screen sharing works again under **Force WebRTC**: Electron never hands Discord a display stream, so streams used to fail with error **1001**. The WebRTC engine also starts a stream with an empty capture pool, which is the black-video case with no error at all. The plugin now captures the desktop itself and feeds it to the engine before go-live, sharing the main screen with system audio. One capture is shared by every request Discord makes (preview, go-live, quality change), so changing or stopping a stream no longer opens a second capture and crashes the client.
-- All patches validated against the live Discord bundle, with 66 passing unit tests.
+- Screen sharing works again under **Force WebRTC**: Electron never hands Discord a display stream, so streams used to fail with error **1001**. The WebRTC engine also starts a stream with an empty capture pool, which is the black-video case with no error at all. The plugin now captures the desktop itself and feeds it to the engine before go-live, sharing the main screen with system audio.
+- All patches validated against the live Discord bundle, with 62 passing unit tests.
 
 ## How it works, in short
 
@@ -64,18 +64,17 @@ The remaining trade-off is the WebRTC engine switch on Discord Desktop. It may l
 ## Requirements
 
 - Vencord **built from source** (userplugins cannot be added to the prebuilt installer version).
-- Node.js and pnpm for manual builds (the installer downloads them automatically if missing).
+- Git, Node.js, and pnpm (you already have them if you built Vencord).
 - Discord Desktop, Vesktop, or a Chromium browser.
 
 ## Install
 
 ### Manual install
 
-1. Download the repository ZIP from GitHub and extract the `SoundboardToVoice` folder into `Vencord/src/userplugins`
-2. Run:
-
 ```bash
-cd Vencord
+cd Vencord/src/userplugins
+git clone https://github.com/achrafguemati/SoundboardToVoice soundboardToVoice
+cd ../..
 pnpm install
 pnpm build
 ```
@@ -90,8 +89,8 @@ If you use the [vencord-plugin-pack](https://github.com/achrafguemati/vencord-pl
 
 | Setting | Default | What it does |
 |---|---|---|
-| Volume | 100% | How loud other people hear the sounds (0â€“200%). |
-| Hear sounds | on | Also plays the sound locally. Turn off for a more discreet setup. |
+| Volume | 40% | How loud soundboard sounds play, for you and other people in the call (0–100%). Also available by right-clicking the soundboard button in a call. |
+| Hear sounds | on | Also plays the sound locally, at the same volume as the one other people hear. Turn off for a more discreet setup. |
 | Send while muted | on | Sends sounds while you are self-muted; your real microphone stays silent. |
 | Unlock all sounds | on | Shows sounds from every server in every channel, and hides the Nitro locks and upsell banner in the picker. Needs a restart. |
 | Force WebRTC | on | Discord Desktop only. Required so the plugin can mix into the microphone. Needs a restart. |

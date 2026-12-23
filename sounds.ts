@@ -41,9 +41,24 @@ export function createSoundCache({ fetchBytes, maxEntries = 48 }: SoundCacheOpti
     };
 }
 
-/** Combines a sound's own volume (0..1) with the plugin's volume setting in percent (0..200). */
+export const DEFAULT_VOLUME_PERCENT = 40;
+export const MAX_VOLUME_PERCENT = 100;
+
+export function clampVolumePercent(volumePercent: number | null | undefined): number {
+    if (!Number.isFinite(volumePercent)) return DEFAULT_VOLUME_PERCENT;
+    return Math.max(0, Math.min(MAX_VOLUME_PERCENT, volumePercent!));
+}
+
+/** Combines a sound's own volume (0..1) with the plugin's volume setting in percent (0..100). */
 export function toGain(soundVolume: number | null | undefined, volumePercent: number): number {
     const base = Math.max(0, Math.min(1, soundVolume ?? 1));
-    const percent = Math.max(0, Math.min(200, Number.isFinite(volumePercent) ? volumePercent : 100));
-    return base * percent / 100;
+    return base * clampVolumePercent(volumePercent) / 100;
+}
+
+/**
+ * Discord's soundboard volume store is not linear: its right-click slider is linear in
+ * percent, while the stored value follows (percent / 100)^2.8 for values up to 100%.
+ */
+export function toNativeVolume(volumePercent: number): number {
+    return Math.pow(clampVolumePercent(volumePercent) / 100, 2.8) * 100;
 }

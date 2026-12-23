@@ -7,12 +7,14 @@
 import { definePluginSettings } from "@api/Settings";
 import { OptionType } from "@utils/types";
 
+import { DEFAULT_VOLUME_PERCENT } from "./sounds";
+
 export const settings = definePluginSettings({
     volume: {
         type: OptionType.SLIDER,
-        description: "How loud other people hear the sounds, in percent",
-        markers: [0, 25, 50, 75, 100, 125, 150, 175, 200],
-        default: 100,
+        description: "How loud soundboard sounds play, for you and other people in the call, in percent. Right-click the soundboard button in a call to change it quickly",
+        markers: [0, 20, 40, 60, 80, 100],
+        default: DEFAULT_VOLUME_PERCENT,
         stickToMarkers: false,
     },
     hearSounds: {

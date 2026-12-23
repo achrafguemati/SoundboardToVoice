@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { createSoundCache, toGain } from "../sounds.ts";
+import { createSoundCache, toGain, toNativeVolume } from "../sounds.ts";
 
 function bytes(...values) {
     return new Uint8Array(values).buffer;
@@ -16,7 +16,7 @@ function bytes(...values) {
 test("toGain multiplies the sound's own volume by the setting", () => {
     assert.equal(toGain(1, 100), 1);
     assert.equal(toGain(0.5, 100), 0.5);
-    assert.equal(toGain(0.5, 200), 1);
+    assert.equal(toGain(0.5, 50), 0.25);
     assert.equal(toGain(1, 0), 0);
 });
 
@@ -28,9 +28,21 @@ test("toGain treats a missing sound volume as full volume", () => {
 test("toGain clamps out-of-range values", () => {
     assert.equal(toGain(5, 100), 1);
     assert.equal(toGain(-1, 100), 0);
-    assert.equal(toGain(1, 900), 2);
+    assert.equal(toGain(1, 900), 1);
     assert.equal(toGain(1, -50), 0);
-    assert.equal(toGain(1, NaN), 1);
+    assert.equal(toGain(1, NaN), 0.4);
+});
+
+test("toNativeVolume maps a linear percent to Discord's stored soundboard volume", () => {
+    assert.equal(toNativeVolume(0), 0);
+    assert.equal(toNativeVolume(100), 100);
+    assert.ok(Math.abs(toNativeVolume(40) - Math.pow(0.4, 2.8) * 100) < 1e-9);
+    assert.equal(toNativeVolume(150), 100);
+});
+
+test("toGain falls back to the 40 percent default for a missing setting", () => {
+    assert.equal(toGain(1, undefined), 0.4);
+    assert.equal(toGain(0.5, undefined), 0.2);
 });
 
 test("a sound is fetched once and then served from the cache", async () => {

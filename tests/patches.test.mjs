@@ -107,13 +107,23 @@ test("soundboard: Use Soundboard is not required, Speak still is", () => {
     );
 });
 
+test("soundboard: the right-click volume slider drives the plugin volume", () => {
+    assert.equal(
+        patchWith(
+            soundboardPatches[3],
+            'return(0,e.jsx)(a.aK,{id:"user-volume","aria-haspopup":!0,label:l,control:(i,a)=>(0,e.jsx)(o.i,{...i,ref:a,value:(0,c.M)(n),maxValue:100,onChange:n=>(0,d.iy)((0,c.w)(n),t),"aria-label":l})})',
+        ),
+        'return(0,e.jsx)(a.aK,{id:"user-volume","aria-haspopup":!0,label:l,control:(i,a)=>(0,e.jsx)(o.i,{...i,ref:a,value:$self.getMenuVolume(),maxValue:100,onChange:n=>($self.setMenuVolume(n),(0,d.iy)((0,c.w)(n),t)),"aria-label":l})})',
+    );
+});
+
 test("soundboard: sending a sound is replaced by the plugin", () => {
     const code = [
         'function j(e,t){return t?.guild_id==null||P.A.can(N.xBc.USE_EXTERNAL_SOUNDS,t)||"0"===e.guildId}',
         "function K(e,t,n,i){(0,x.qP)(t,e),function(e,t){A.Bo.post({url:N.Rsh.SEND_SOUNDBOARD_SOUND(e)})}(t,e)}",
     ].join("");
 
-    assert.equal(patchWith(soundboardPatches[3], code), [
+    assert.equal(patchWith(soundboardPatches[4], code), [
         'function j(e,t){return t?.guild_id==null||!0||"0"===e.guildId}',
         "function K(e,t,n,i){return $self.playSound(e,t);(0,x.qP)(t,e),function(e,t){A.Bo.post({url:N.Rsh.SEND_SOUNDBOARD_SOUND(e)})}(t,e)}",
     ].join(""));
@@ -149,7 +159,7 @@ test("ui: the Nitro upsell banner is hidden", () => {
 test("every patch is covered by a test above", () => {
     assert.deepEqual(
         [enginePatches.length, audioPatches.length, soundboardPatches.length, uiPatches.length, nitroPatches.length],
-        [4, 1, 4, 2, 1],
+        [4, 1, 5, 2, 1],
         "a patch was added or removed: update the tests in this file",
     );
 });

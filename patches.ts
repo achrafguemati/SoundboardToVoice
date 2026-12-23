@@ -109,6 +109,23 @@ export const soundboardPatches: PluginPatch[] = [
             replace: "&&$1",
         },
     },
+    // Right-clicking the soundboard button in a call opens a menu whose volume slider normally
+    // drives Discord's local soundboard volume. Use it for the plugin volume too (0-100%),
+    // so what the user hears and what the call hears stay in sync.
+    {
+        find: 'id:"user-volume"',
+        group: true,
+        replacement: [
+            {
+                match: /value:\(0,\i\.\i\)\(\i\)(?=,maxValue:100)/,
+                replace: "value:$self.getMenuVolume()",
+            },
+            {
+                match: /onChange:(\i)=>(\(0,\i\.\i\)\(\(0,\i\.\i\)\(\1\),\i\))/,
+                replace: "onChange:$1=>($self.setMenuVolume($1),$2)",
+            },
+        ],
+    },
     {
         find: ".SEND_SOUNDBOARD_SOUND(",
         group: true,

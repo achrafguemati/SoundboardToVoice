@@ -14,7 +14,7 @@ import { FluxDispatcher, showToast } from "@webpack/common";
 import { AudioInputLike, createMixer } from "./mixer";
 import { audioPatches, enginePatches, nitroPatches, soundboardPatches, uiPatches } from "./patches";
 import { settings } from "./settings";
-import { createSoundCache, toGain } from "./sounds";
+import { createSoundCache, clampVolumePercent, toGain, toNativeVolume } from "./sounds";
 import { installDisplayCaptureFallback, installMediaEnginePatch, MediaEngineStoreLike } from "./stream";
 
 interface SoundboardSound {
@@ -50,7 +50,23 @@ const decodedSounds = new Map<string, AudioBuffer>();
 let decodedContext: AudioContext | undefined;
 let removeDisplayCaptureFallback: (() => void) | undefined;
 let removeDesktopSourceAcquire: (() => void) | undefined;
+let syncedNativeVolume: number | undefined;
 const MAX_DECODED_SOUNDS = 16;
+
+/**
+ * Keeps Discord's own soundboard volume in step with the plugin's volume. Discord uses it for
+ * local playback, and the right-click menu slider reads it back, so both the player and the
+ * people in the call get the same loudness.
+ */
+function syncNativeVolume(percent: number): void {
+    if (syncedNativeVolume === percent) return;
+    syncedNativeVolume = percent;
+    FluxDispatcher.dispatch({
+        type: "USER_SOUNDBOARD_SET_VOLUME",
+        volume: toNativeVolume(percent),
+        location: [],
+    });
+}
 
 async function decodeSound(context: AudioContext, soundId: string): Promise<AudioBuffer> {
     if (decodedContext !== context) {
@@ -108,6 +124,18 @@ export default definePlugin({
         return mixer.resolveSpeaking(input, speaking);
     },
 
+    // Called by the right-click menu on the soundboard button (Discord's own volume slider)
+    getMenuVolume(): number {
+        return clampVolumePercent(settings.store.volume);
+    },
+
+    setMenuVolume(percent: number): void {
+        const clamped = clampVolumePercent(percent);
+        // The same menu handler also dispatches USER_SOUNDBOARD_SET_VOLUME, so this is in sync
+        syncedNativeVolume = clamped;
+        settings.store.volume = clamped;
+    },
+
     async playSound(sound: SoundboardSound, channelId: string): Promise<void> {
         const context = mixer.getContext();
         if (context == null) {
@@ -124,7 +152,9 @@ export default definePlugin({
             await context.resume();
             const buffer = await decodeSound(context, sound.soundId);
 
-            const result = mixer.play(buffer, toGain(sound.volume, settings.store.volume));
+            const volumePercent = clampVolumePercent(settings.store.volume);
+            const gain = toGain(sound.volume, volumePercent);
+            const result = mixer.play(buffer, gain);
             if (result !== "started") {
                 showToast({
                     text: result === "muted"
@@ -137,7 +167,16 @@ export default definePlugin({
 
             // Discord's own local playback, exactly as if the sound had been sent the official way.
             // No usage event is dispatched: that would sync the sound to Discord's servers.
-            if (settings.store.hearSounds) FluxDispatcher.dispatch({ type: "GUILD_SOUNDBOARD_SOUND_PLAY_LOCALLY", sound, channelId });
+            // Local playback already applies Discord's soundboard volume, which we keep equal to
+            // the plugin volume, so the user and the people in the call hear the same level.
+            if (settings.store.hearSounds) {
+                syncNativeVolume(volumePercent);
+                FluxDispatcher.dispatch({
+                    type: "GUILD_SOUNDBOARD_SOUND_PLAY_LOCALLY",
+                    sound,
+                    channelId,
+                });
+            }
         } catch (error) {
             logger.error("Failed to play a soundboard sound through the microphone", error);
             showToast({ text: "Couldn't play this sound. Check your voice connection and try again.", variant: "critical" });
@@ -145,6 +184,10 @@ export default definePlugin({
     },
 
     start() {
+        const storedVolume = settings.store.volume;
+        const clampedVolume = clampVolumePercent(storedVolume);
+        if (storedVolume !== clampedVolume) settings.store.volume = clampedVolume;
+
         // These patch the same Discord code, and whichever plugin patches first wins
         const conflicts = ["SoundboardPermissionsBypass", "SoundboardUnlocker"].filter(isPluginEnabled);
         if (conflicts.length > 0) {
@@ -180,6 +223,7 @@ export default definePlugin({
         removeDisplayCaptureFallback?.();
         removeDisplayCaptureFallback = undefined;
         mixer.stopAll();
+        syncedNativeVolume = undefined;
         sounds.clear();
         decodedSounds.clear();
         decodedContext = undefined;
