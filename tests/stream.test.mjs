@@ -47,7 +47,7 @@ class FakeStream {
 const notSupported = () => new DOMException("Not supported", "NotSupportedError");
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 
-function setup({ enabled = true, output = () => new FakeStream([new FakeTrack("video"), new FakeTrack("audio")]) } = {}) {
+function setup({ enabled = true, output = () => new FakeStream([new FakeTrack("video")]) } = {}) {
     const calls = { display: [], user: [] };
     const created = [];
     const media = {
@@ -67,20 +67,20 @@ function setup({ enabled = true, output = () => new FakeStream([new FakeTrack("v
     return { media, calls, created, warnings, restore };
 }
 
-test("builds a desktop capture request from Discord's constraints", () => {
+test("builds a video-only desktop capture request from Discord's constraints", () => {
     const constraints = desktopCaptureConstraints({
         audio: { echoCancellation: false },
         video: { id: "window:123:0", frameRate: 30 },
     });
 
     assert.deepEqual(constraints, {
-        audio: { mandatory: { chromeMediaSource: "desktop" } },
+        audio: false,
         video: { mandatory: { chromeMediaSource: "desktop", chromeMediaSourceId: "window:123:0", maxFrameRate: 30 } },
     });
 });
 
-test("does not ask for audio when Discord did not", () => {
-    const constraints = desktopCaptureConstraints({ video: { id: "screen:1:0" }, audio: false });
+test("never asks for desktop audio even when Discord does", () => {
+    const constraints = desktopCaptureConstraints({ video: { id: "screen:1:0" }, audio: true });
     assert.equal(constraints.audio, false);
     assert.equal(constraints.video.mandatory.chromeMediaSourceId, "screen:1:0");
 });
@@ -104,11 +104,11 @@ test("a rejected getDisplayMedia is rebuilt with desktop capture", async () => {
     const stream = await media.getDisplayMedia({ video: { id: "window:42:0" }, audio: { echoCancellation: false } });
 
     assert.equal(stream.getVideoTracks().length, 1);
-    assert.equal(stream.getAudioTracks().length, 1);
+    assert.equal(stream.getAudioTracks().length, 0);
     assert.equal(calls.display.length, 1);
     assert.equal(calls.user.length, 1);
     assert.equal(calls.user[0].video.mandatory.chromeMediaSourceId, "window:42:0");
-    assert.deepEqual(calls.user[0].audio, { mandatory: { chromeMediaSource: "desktop" } });
+    assert.equal(calls.user[0].audio, false);
     restore();
 });
 
@@ -241,15 +241,16 @@ test("a new capture replaces a dead source", async () => {
     restore();
 });
 
-test("audio and silent requests use separate captures", async () => {
+test("audio requests are captured video-only so other participants are not echoed", async () => {
     const { media, calls, restore } = setup();
 
-    await media.getDisplayMedia({ video: true, audio: true });
-    await media.getDisplayMedia({ video: true, audio: false });
+    const first = await media.getDisplayMedia({ video: true, audio: true });
+    const second = await media.getDisplayMedia({ video: true, audio: false });
 
-    assert.equal(calls.user.length, 2);
-    assert.deepEqual(calls.user[0].audio, { mandatory: { chromeMediaSource: "desktop" } });
-    assert.equal(calls.user[1].audio, false);
+    assert.equal(calls.user.length, 1);
+    assert.equal(calls.user[0].audio, false);
+    assert.equal(first.getAudioTracks().length, 0);
+    assert.equal(second.getAudioTracks().length, 0);
     restore();
 });
 

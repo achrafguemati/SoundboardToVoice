@@ -86,13 +86,13 @@ The plugin wraps `getDisplayMedia` in `start()` and removes the wrapper in `stop
 | Request field | Fallback |
 |---|---|
 | source id (`constraints.video.id`, for example `window:123:0`) | passed as `chromeMediaSourceId`; `window:123` is completed to `window:123:0` |
-| audio requested | `chromeMediaSource: "desktop"`, the system audio mix |
+| audio requested | ignored; the fallback captures video only |
 | no id or `screen-handle:` | primary screen, `screen:0:0` |
 
 Two consequences are worth knowing:
 
 - Captures are cached per source id, so changing the shared screen or window creates a new capture. If Windows cannot capture the requested window (for example an unavailable or protected window), the plugin retries once and then falls back to the primary screen so the stream still has video.
-- The audio track is the whole system mix (the native engine can isolate one process), so other sounds in the call can be picked up too.
+- The fallback is video-only. The legacy desktop-audio loopback records the whole system output, including the other participants' voices played by Discord, and would send those voices back to them as an echo. Soundboard audio still reaches the call through the microphone mix.
 
 The wrapper patches `navigator.mediaDevices` at runtime instead of a webpack module, so `tools/check-patches.mjs` does not cover it. `tests/stream.test.mjs` covers the constraint mapping and the enabled/disabled paths with fake media devices.
 

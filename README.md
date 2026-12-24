@@ -94,7 +94,7 @@ If you use the [vencord-plugin-pack](https://github.com/achrafguemati/vencord-pl
 | Send while muted | on | Sends sounds while you are self-muted; your real microphone stays silent. |
 | Unlock all sounds | on | Shows sounds from every server in every channel, and hides the Nitro locks and upsell banner in the picker. Needs a restart. |
 | Force WebRTC | on | Discord Desktop only. Required so the plugin can mix into the microphone. Needs a restart. |
-| Fix screen sharing | on | Restores screen sharing under Force WebRTC, including the capture Discord forgets to prepare. Shares the selected window or screen with system audio; if Windows cannot capture that window, it shares the primary screen instead. |
+| Fix screen sharing | on | Restores screen sharing under Force WebRTC, including the capture Discord forgets to prepare. Shares the selected window or screen as video only (system audio is not captured so other participants are not echoed); if Windows cannot capture that window, it shares the primary screen instead. |
 
 ## Troubleshooting
 
@@ -118,7 +118,7 @@ The checker downloads the current web bundle, applies every patch, and reports w
 
 **Screen share is black, silent, or Discord shows error 1001 (stream-soundshare-failed)**
 
-Discord's WebRTC engine asks Electron for a display stream, and Electron refuses; it also expects the capture to be prepared before go-live and otherwise starts the stream with no video track. Keep **Fix screen sharing** on and restart Discord: the plugin captures the selected window or screen with system audio and hands it to the engine. Changing the shared screen or window starts a new capture instead of keeping the previous one. If Windows refuses to capture a specific window, the plugin falls back to the primary screen so the stream still has video. If you need Discord's native picker, turn **Force WebRTC** off, at the cost of the soundboard.
+Discord's WebRTC engine asks Electron for a display stream, and Electron refuses; it also expects the capture to be prepared before go-live and otherwise starts the stream with no video track. Keep **Fix screen sharing** on and restart Discord: the plugin captures the selected window or screen as video only and hands it to the engine. Changing the shared screen or window starts a new capture instead of keeping the previous one. If Windows refuses to capture a specific window, the plugin falls back to the primary screen so the stream still has video. If you need Discord's native picker, turn **Force WebRTC** off, at the cost of the soundboard.
 
 **Noise suppression, Krisp, clips, or screen-share audio changed**
 
@@ -131,7 +131,7 @@ Enable **Unlock all sounds**, restart Discord, and open the soundboard from a vo
 ## Limitations
 
 - The WebRTC engine is not the native engine. Krisp may not be available, and clips and the overlay have not been verified with the switch.
-- With **Force WebRTC**, screen sharing uses the fallback desktop capture. It can share a window or screen, but if Windows cannot capture the selected window it shares the primary screen instead, and the audio is the system mix rather than one application's audio.
+- With **Force WebRTC**, screen sharing uses the fallback desktop capture. It shares a window or screen as video only: system audio is not captured because the desktop loopback also records other participants' voices and would echo them back. If Windows cannot capture the selected window it shares the primary screen instead.
 - A server mute or a stage "audience" role still silences you, sounds included.
 - Discord updates can break minified-code patches; use the checker and update the regexes.
 - Sounds are sent as your voice, so normal server rules about microphones and soundboards still apply.

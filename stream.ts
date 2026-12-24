@@ -11,11 +11,12 @@
 // and the stream dies: video stays black and Discord reports error 1001 (stream-soundshare-failed).
 // The native engine does not use this path, which is why screen sharing only breaks with the switch.
 //
-// The browser's legacy desktop capture still works in Electron, audio and video in one request,
-// so the fallback rebuilds the stream from it. Window source ids need a trailing ":0" for the
-// legacy capturer, and if a particular window cannot be captured the primary screen is used
-// instead so the stream starts with video. The audio is the system mix rather than one
-// application's, which is the trade-off documented in the README.
+// The browser's legacy desktop capture still works in Electron, so the fallback rebuilds the
+// stream from it. Window source ids need a trailing ":0" for the legacy capturer, and if a
+// particular window cannot be captured the primary screen is used instead so the stream starts
+// with video. Only video is captured: the legacy system-audio loopback records the whole output
+// mix, including the other participants' voices played by Discord, and sends those voices back
+// to them as an echo.
 
 export interface MediaDevicesLike {
     getDisplayMedia(constraints?: DisplayMediaStreamOptions): Promise<MediaStream>;
@@ -59,9 +60,11 @@ export function desktopCaptureSourceId(sourceId: string): string {
     return sourceId;
 }
 
-function desktopCaptureConstraintsForSource(sourceId: string, withAudio: boolean): MediaStreamConstraints {
+function desktopCaptureConstraintsForSource(sourceId: string): MediaStreamConstraints {
     return {
-        audio: withAudio ? { mandatory: { chromeMediaSource: "desktop" } } : false,
+        // Never capture desktop audio through the legacy fallback: its system loopback
+        // includes the call itself, so other people hear their own voice echoed back.
+        audio: false,
         video: {
             mandatory: {
                 chromeMediaSource: "desktop",
@@ -75,10 +78,7 @@ function desktopCaptureConstraintsForSource(sourceId: string, withAudio: boolean
 
 /** Turn Discord's getDisplayMedia request into a legacy desktop capture request. */
 export function desktopCaptureConstraints(constraints?: DisplayMediaStreamOptions): MediaStreamConstraints {
-    return desktopCaptureConstraintsForSource(
-        desktopCaptureSourceId(desktopSourceId(constraints)),
-        Boolean(constraints?.audio),
-    );
+    return desktopCaptureConstraintsForSource(desktopCaptureSourceId(desktopSourceId(constraints)));
 }
 
 /**
@@ -99,13 +99,9 @@ export function installDisplayCaptureFallback({
     // pipeline and can take the renderer down while a stream is stopped. Keep one capture per
     // kind and hand out clones, so each caller can stop its own tracks without affecting the
     // others; the device itself stops when the last clone is stopped.
-    // Keyed by the actual source being captured (and whether system audio is included), so
-    // switching screen/window creates a fresh capture instead of cloning the previous source.
+    // Keyed by the actual source being captured, so switching screen/window creates a fresh
+    // capture instead of cloning the previous source.
     const captures = new Map<string, SharedCapture>();
-
-    function captureKey(sourceId: string, withAudio: boolean): string {
-        return `${withAudio ? "audio" : "video"}:${sourceId}`;
-    }
 
     function isLive(stream: MediaStream): boolean {
         const track = stream.getVideoTracks()[0];
@@ -154,11 +150,11 @@ export function installDisplayCaptureFallback({
         return new Stream(tracks);
     }
 
-    async function captureWithRetry(sourceId: string, withAudio: boolean): Promise<MediaStream> {
+    async function captureWithRetry(sourceId: string): Promise<MediaStream> {
         let lastError: unknown;
         for (let attempt = 0; attempt < 2; attempt++) {
             try {
-                return await media.getUserMedia(desktopCaptureConstraintsForSource(sourceId, withAudio));
+                return await media.getUserMedia(desktopCaptureConstraintsForSource(sourceId));
             } catch (error) {
                 lastError = error;
                 const name = (error as { name?: string } | null)?.name;
@@ -175,7 +171,6 @@ export function installDisplayCaptureFallback({
     }
 
     async function fallbackCapture(constraints?: DisplayMediaStreamOptions): Promise<MediaStream> {
-        const withAudio = Boolean(constraints?.audio);
         const requestedId = desktopSourceId(constraints);
         const captureSourceId = desktopCaptureSourceId(requestedId);
         const candidates = captureSourceId === DEFAULT_SCREEN_ID
@@ -186,8 +181,7 @@ export function installDisplayCaptureFallback({
         let lastError: unknown;
 
         for (const sourceId of candidates) {
-            const key = captureKey(sourceId, withAudio);
-            const existing = captures.get(key);
+            const existing = captures.get(sourceId);
             if (existing != null) {
                 if (isLive(existing.stream)) {
                     capture = existing;
@@ -200,9 +194,9 @@ export function installDisplayCaptureFallback({
             }
 
             try {
-                const stream = await captureWithRetry(sourceId, withAudio);
+                const stream = await captureWithRetry(sourceId);
                 capture = { stream, outstanding: 0 };
-                captures.set(key, capture);
+                captures.set(sourceId, capture);
                 if (sourceId !== captureSourceId) {
                     logger?.warn("Requested capture is unavailable, capturing the primary screen instead", lastError);
                 }
